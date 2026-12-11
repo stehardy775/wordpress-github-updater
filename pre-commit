@@ -2,10 +2,17 @@
 set -euo pipefail
 
 # BEGIN wordpress-github-updater
-# Keeps GitHubUpdater.php and release.yml up to date from the upstream repo.
+# Keeps GitHubUpdater.php and release.yml up to date from the latest published
+# release of the upstream repo (never from the main branch).
 #
 # - GitHubUpdater.php  -> includes/GitHubUpdater.php   (or UPDATER_DEST in config)
 # - release.yml        -> .github/workflows/release.yml (or RELEASE_DEST in config)
+#
+# GitHubUpdater.php is only replaced when the release carries a newer
+# `@version` than the local copy (or the local copy is missing or has no
+# version). release.yml is replaced when it differs, unless the local updater
+# is newer than the release. If GitHub cannot be reached, or there is no
+# release, the hook warns and carries on without touching anything.
 #
 # Install as a Git pre-commit hook:
 #   cp pre-commit .git/hooks/pre-commit
@@ -18,22 +25,51 @@ set -euo pipefail
 #   UPDATER_DEST=<path>     destination relative to repo root (default: includes/GitHubUpdater.php)
 #   RELEASE_DEST=<path>     destination relative to repo root (default: .github/workflows/release.yml)
 
-BASE_URL="https://raw.githubusercontent.com/stehardy775/wordpress-github-updater/main"
+GHU_REPO_URL="https://github.com/stehardy775/wordpress-github-updater"
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
+ghu_warn() {
+  echo "wordpress-github-updater: warning: $*" >&2
+}
 
-# Defaults
-UPDATER_SRC="${BASE_URL}/GitHubUpdater.php"
-UPDATER_DEST="includes/GitHubUpdater.php"
-RELEASE_SRC="${BASE_URL}/release.yml"
-RELEASE_DEST=".github/workflows/release.yml"
+# Echo the tag of the latest release (e.g. v2.3.7); return 1 on failure.
+ghu_latest_tag() {
+  local url
+  if ! url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${GHU_REPO_URL}/releases/latest")"; then
+    return 1
+  fi
+  case "$url" in
+    */releases/tag/?*) echo "${url##*/releases/tag/}" ;;
+    *) return 1 ;; # no release: GitHub redirects to the releases list
+  esac
+}
 
-# Load optional config
-CONFIG_FILE="${REPO_ROOT}/.githubupdater.conf"
-if [[ -f "$CONFIG_FILE" ]]; then
-  # shellcheck disable=SC1090
-  source "$CONFIG_FILE"
-fi
+# Echo the version from the first `@version X` line of a file, or nothing.
+ghu_file_version() {
+  [[ -f "$1" ]] || return 0
+  sed -n '/^[[:space:]]*\*[[:space:]]*@version[[:space:]]/{s/^[[:space:]]*\*[[:space:]]*@version[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}' "$1" || true
+}
+
+# Return 0 when version $1 is greater than version $2. Compares dot-separated
+# segments numerically, so 2.3.10 > 2.3.9 and 2.3 < 2.3.1. A leading `v` and any
+# suffix after the numeric part (e.g. -beta) are ignored; empty counts as 0.
+ghu_version_gt() {
+  local a="${1#v}" b="${2#v}"
+  a="${a%%[!0-9.]*}"
+  b="${b%%[!0-9.]*}"
+  local -a pa pb
+  IFS=. read -r -a pa <<< "$a" || true
+  IFS=. read -r -a pb <<< "$b" || true
+  local n=${#pa[@]} i x y
+  [[ ${#pb[@]} -gt $n ]] && n=${#pb[@]}
+  for ((i = 0; i < n; i++)); do
+    x="${pa[i]:-0}"; y="${pb[i]:-0}"
+    [[ -z "$x" ]] && x=0
+    [[ -z "$y" ]] && y=0
+    if ((10#$x > 10#$y)); then return 0; fi
+    if ((10#$x < 10#$y)); then return 1; fi
+  done
+  return 1
+}
 
 # Git sets GIT_INDEX_FILE for hooks, so it tells us whether we're running
 # inside a commit or by hand. A path-limited commit (`git commit -- <paths>`,
@@ -51,25 +87,37 @@ if [[ -n "${GIT_INDEX_FILE:-}" ]]; then
   fi
 fi
 
-download() {
-  local src="$1"
-  local dest="${REPO_ROOT}/$2"
-  local tmp
-  tmp="$(mktemp)"
-  echo "Downloading: ${src}"
-  echo "         -> ${2}"
-  curl -fsSL "$src" -o "$tmp"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
 
-  if [[ -f "$dest" ]] && cmp -s "$tmp" "$dest"; then
-    rm -f "$tmp"
-    echo "   (already up to date)"
-    return 0
+# Defaults
+UPDATER_DEST="includes/GitHubUpdater.php"
+RELEASE_DEST=".github/workflows/release.yml"
+
+# Load optional config
+CONFIG_FILE="${REPO_ROOT}/.githubupdater.conf"
+if [[ -f "$CONFIG_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$CONFIG_FILE"
+fi
+
+# Resolve the latest release once. BASE_URL points at that tag's raw files.
+GHU_TAG=""
+BASE_URL=""
+if [[ "$SKIP_UPDATE" != "1" || "${INSTALL_HOOK:-}" == "1" ]]; then
+  if GHU_TAG="$(ghu_latest_tag)"; then
+    BASE_URL="https://raw.githubusercontent.com/stehardy775/wordpress-github-updater/${GHU_TAG}"
+  else
+    GHU_TAG=""
+    ghu_warn "could not find the latest release (offline, or none published); leaving files unchanged."
   fi
+fi
 
+# Copy a downloaded file into place, staging it when run inside a commit.
+install_file() { # <tmp> <dest-relative>
+  local dest="${REPO_ROOT}/$2"
   mkdir -p "$(dirname "$dest")"
   # cat rather than mv, so the existing file keeps its permissions.
-  cat "$tmp" > "$dest"
-  rm -f "$tmp"
+  cat "$1" > "$dest"
 
   # Inside a commit, stage the refreshed file so it's included in this commit
   # instead of being left behind as an uncommitted change.
@@ -84,17 +132,61 @@ download() {
   fi
 }
 
-if [[ "$SKIP_UPDATE" != "1" ]]; then
-  download "$UPDATER_SRC" "$UPDATER_DEST"
-  download "$RELEASE_SRC" "$RELEASE_DEST"
+# Download to a temp file. Warn and return 1 on failure; the destination is
+# never touched here.
+fetch_file() { # <url> <tmp>
+  echo "Downloading: $1"
+  if ! curl -fsSL "$1" -o "$2"; then
+    ghu_warn "could not download $1; leaving the existing file unchanged."
+    return 1
+  fi
+}
+
+if [[ "$SKIP_UPDATE" != "1" && -n "$GHU_TAG" ]]; then
+  # Captured once, before anything is downloaded or replaced.
+  LOCAL_VERSION="$(ghu_file_version "${REPO_ROOT}/${UPDATER_DEST}")"
+  GHU_TMP_DIR="$(mktemp -d)"
+
+  echo "Latest release: ${GHU_TAG}"
+
+  # GitHubUpdater.php: only when the release is newer (or nothing usable locally).
+  echo "         -> ${UPDATER_DEST}"
+  if fetch_file "${BASE_URL}/GitHubUpdater.php" "${GHU_TMP_DIR}/GitHubUpdater.php"; then
+    RELEASE_VERSION="$(ghu_file_version "${GHU_TMP_DIR}/GitHubUpdater.php")"
+    [[ -n "$RELEASE_VERSION" ]] || RELEASE_VERSION="${GHU_TAG#v}"
+    if [[ ! -f "${REPO_ROOT}/${UPDATER_DEST}" || -z "$LOCAL_VERSION" ]] \
+       || ghu_version_gt "$RELEASE_VERSION" "$LOCAL_VERSION"; then
+      install_file "${GHU_TMP_DIR}/GitHubUpdater.php" "$UPDATER_DEST"
+    else
+      echo "   (kept: local version ${LOCAL_VERSION} is not older than release ${RELEASE_VERSION})"
+    fi
+  else
+    RELEASE_VERSION="${GHU_TAG#v}"
+  fi
+
+  # release.yml: when it differs, unless the local updater is newer than the release.
+  echo "         -> ${RELEASE_DEST}"
+  if fetch_file "${BASE_URL}/release.yml" "${GHU_TMP_DIR}/release.yml"; then
+    if [[ -f "${REPO_ROOT}/${RELEASE_DEST}" ]] && cmp -s "${GHU_TMP_DIR}/release.yml" "${REPO_ROOT}/${RELEASE_DEST}"; then
+      echo "   (already up to date)"
+    elif ghu_version_gt "$LOCAL_VERSION" "$RELEASE_VERSION"; then
+      echo "   (kept: local updater ${LOCAL_VERSION} is newer than release ${RELEASE_VERSION})"
+    else
+      install_file "${GHU_TMP_DIR}/release.yml" "$RELEASE_DEST"
+    fi
+  fi
+
+  rm -rf "$GHU_TMP_DIR"
 fi
 
-# Optionally install this script as the repo's pre-commit hook so the files
-# stay up to date on every commit. Enable by setting INSTALL_HOOK=1, e.g.:
+# Optionally install this script (from the latest release) as the repo's
+# pre-commit hook so the files stay up to date on every commit. Enable by setting INSTALL_HOOK=1, e.g.:
 #   curl -fsSL <url>/pre-commit | INSTALL_HOOK=1 bash
 # Running as the hook itself does not set INSTALL_HOOK, so there is no
 # re-install loop on commit.
-if [[ "${INSTALL_HOOK:-}" == "1" ]]; then
+if [[ "${INSTALL_HOOK:-}" == "1" && -z "$BASE_URL" ]]; then
+  ghu_warn "no release to install the hook from; skipping hook installation."
+elif [[ "${INSTALL_HOOK:-}" == "1" ]]; then
   HOOK_PATH="$(git rev-parse --git-path hooks/pre-commit)"
   mkdir -p "$(dirname "$HOOK_PATH")"
 
