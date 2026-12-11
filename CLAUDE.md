@@ -71,5 +71,6 @@ Keep this copyright reference up to date wherever it appears:
 
 ## Testing and Safety
 
+- Run `composer install` once, then `composer test` to run the PHPUnit suite in `tests/`. WordPress functions are stubbed with Brain Monkey, so no WordPress install is needed. The Composer setup is dev-only; `GitHubUpdater.php` stays dependency-free.
 - Prefer non-destructive changes and preserve existing public API.
 - If changing update hooks or slug detection, explain impact in README.
