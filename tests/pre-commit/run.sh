@@ -181,6 +181,45 @@ test_one_download_fails() {
   assert_output_has "wordpress-github-updater: warning:"
 }
 
+test_updater_download_fails_leaves_both_files_alone() {
+  seed_updater 2.3.6 local
+  seed_release_yml "name: old"
+  release v2.3.7 2.3.7
+  snap includes/GitHubUpdater.php
+  snap .github/workflows/release.yml
+  run_in_commit FAKE_GH_MISSING=GitHubUpdater.php
+  assert_exit_zero
+  assert_output_has "wordpress-github-updater: warning:"
+  assert_output_has "skipped: GitHubUpdater.php could not be downloaded"
+  assert_same "$REPO/includes/GitHubUpdater.php" "$(snap_path includes/GitHubUpdater.php)" "updater changed despite failed download"
+  assert_same "$REPO/.github/workflows/release.yml" "$(snap_path release.yml)" "release.yml changed although the updater was not judged"
+  assert_nothing_staged
+}
+
+test_local_updater_without_version_is_replaced() {
+  mkdir -p "$REPO/includes"
+  printf '<?php\n// no version here\n' > "$REPO/includes/GitHubUpdater.php"
+  release v2.3.7 2.3.7
+  run_in_commit
+  assert_exit_zero
+  assert_same "$REPO/includes/GitHubUpdater.php" "$FAKE/v2.3.7/GitHubUpdater.php" "unversioned updater not replaced"
+  assert_staged_has includes/GitHubUpdater.php
+}
+
+test_path_limited_commit_skips_update() {
+  seed_updater 2.3.6 local
+  seed_release_yml "name: old"
+  release v2.3.7 2.3.7
+  snap includes/GitHubUpdater.php
+  snap .github/workflows/release.yml
+  run_hook GIT_INDEX_FILE="$REPO/.git/next-index-123.lock"
+  assert_exit_zero
+  assert_output_has "wordpress-github-updater: path-limited commit; skipping update until the next full commit."
+  assert_same "$REPO/includes/GitHubUpdater.php" "$(snap_path includes/GitHubUpdater.php)" "updater changed in path-limited commit"
+  assert_same "$REPO/.github/workflows/release.yml" "$(snap_path release.yml)" "release.yml changed in path-limited commit"
+  assert_nothing_staged
+}
+
 test_version_segments_compared_numerically() {
   # 2.3.10 local vs v2.3.9 release: local is newer.
   seed_updater 2.3.10 local

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The pre-commit hook (and the one-line install command) now pulls `GitHubUpdater.php` and `release.yml` from the latest published release instead of the `main` branch. Changes on `main` no longer reach your project until they have been released.
 - The hook only replaces `GitHubUpdater.php` when the release is newer than your copy, so it never downgrades it.
+- Existing projects keep the old hook until you re-run the `INSTALL_HOOK=1` install command once; an installed hook never refreshes itself.
 - If GitHub can't be reached, the hook now prints a warning and lets your commit carry on instead of blocking it.
 
 ## [2.3.7] - 2026-12-11

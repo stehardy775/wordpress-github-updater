@@ -11,7 +11,8 @@ set -euo pipefail
 # GitHubUpdater.php is only replaced when the release carries a newer
 # `@version` than the local copy (or the local copy is missing or has no
 # version). release.yml is replaced when it differs, unless the local updater
-# is newer than the release. If GitHub cannot be reached, or there is no
+# is newer than the release (or GitHubUpdater.php could not be downloaded, in
+# which case release.yml is left alone too). If GitHub cannot be reached, or there is no
 # release, the hook warns and carries on without touching anything.
 #
 # Install as a Git pre-commit hook:
@@ -116,7 +117,7 @@ if [[ "$SKIP_UPDATE" != "1" || "${INSTALL_HOOK:-}" == "1" ]]; then
 fi
 
 # Copy a downloaded file into place, staging it when run inside a commit.
-install_file() { # <tmp> <dest-relative>
+ghu_install_file() { # <tmp> <dest-relative>
   local dest="${REPO_ROOT}/$2"
   mkdir -p "$(dirname "$dest")"
   # cat rather than mv, so the existing file keeps its permissions.
@@ -137,7 +138,7 @@ install_file() { # <tmp> <dest-relative>
 
 # Download to a temp file. Warn and return 1 on failure; the destination is
 # never touched here.
-fetch_file() { # <url> <tmp>
+ghu_fetch_file() { # <url> <tmp>
   echo "Downloading: $1"
   if ! curl -fsSL "$1" -o "$2"; then
     ghu_warn "could not download $1; leaving the existing file unchanged."
@@ -154,28 +155,32 @@ if [[ "$SKIP_UPDATE" != "1" && -n "$GHU_TAG" ]]; then
 
   # GitHubUpdater.php: only when the release is newer (or nothing usable locally).
   echo "         -> ${UPDATER_DEST}"
-  if fetch_file "${BASE_URL}/GitHubUpdater.php" "${GHU_TMP_DIR}/GitHubUpdater.php"; then
+  UPDATER_FETCHED=0
+  if ghu_fetch_file "${BASE_URL}/GitHubUpdater.php" "${GHU_TMP_DIR}/GitHubUpdater.php"; then
+    UPDATER_FETCHED=1
     RELEASE_VERSION="$(ghu_file_version "${GHU_TMP_DIR}/GitHubUpdater.php")"
     [[ -n "$RELEASE_VERSION" ]] || RELEASE_VERSION="${GHU_TAG#v}"
     if [[ ! -f "${REPO_ROOT}/${UPDATER_DEST}" || -z "$LOCAL_VERSION" ]] \
        || ghu_version_gt "$RELEASE_VERSION" "$LOCAL_VERSION"; then
-      install_file "${GHU_TMP_DIR}/GitHubUpdater.php" "$UPDATER_DEST"
+      ghu_install_file "${GHU_TMP_DIR}/GitHubUpdater.php" "$UPDATER_DEST"
     else
       echo "   (kept: local version ${LOCAL_VERSION} is not older than release ${RELEASE_VERSION})"
     fi
-  else
-    RELEASE_VERSION="${GHU_TAG#v}"
   fi
 
-  # release.yml: when it differs, unless the local updater is newer than the release.
+  # release.yml: when it differs, unless the local updater is newer than the
+  # release. If the updater could not be fetched it was not judged, so leave
+  # release.yml alone too rather than pair it with a mismatched updater.
   echo "         -> ${RELEASE_DEST}"
-  if fetch_file "${BASE_URL}/release.yml" "${GHU_TMP_DIR}/release.yml"; then
+  if [[ "$UPDATER_FETCHED" != "1" ]]; then
+    echo "   (skipped: GitHubUpdater.php could not be downloaded)"
+  elif ghu_fetch_file "${BASE_URL}/release.yml" "${GHU_TMP_DIR}/release.yml"; then
     if [[ -f "${REPO_ROOT}/${RELEASE_DEST}" ]] && cmp -s "${GHU_TMP_DIR}/release.yml" "${REPO_ROOT}/${RELEASE_DEST}"; then
       echo "   (already up to date)"
     elif ghu_version_gt "$LOCAL_VERSION" "$RELEASE_VERSION"; then
       echo "   (kept: local updater ${LOCAL_VERSION} is newer than release ${RELEASE_VERSION})"
     else
-      install_file "${GHU_TMP_DIR}/release.yml" "$RELEASE_DEST"
+      ghu_install_file "${GHU_TMP_DIR}/release.yml" "$RELEASE_DEST"
     fi
   fi
 
