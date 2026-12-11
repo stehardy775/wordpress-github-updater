@@ -649,6 +649,8 @@ class GitHubUpdater {
 			return $transient;
 		}
 
+		$this->sync_installed_version( $transient );
+
 		$release    = $this->get_latest_release();
 		$latest     = $release ? $this->tag_to_version( $release['tag_name'] ) : $this->current_version;
 		$has_update = $release && version_compare( $latest, $this->current_version, '>' );
@@ -683,6 +685,24 @@ class GitHubUpdater {
 		}
 
 		return $transient;
+	}
+
+	/**
+	 * Refreshes the installed version from the transient being saved.
+	 *
+	 * The version read in the constructor goes stale when an upgrade runs in
+	 * the current request: WordPress then rebuilds the update transient in that
+	 * same request (upgrader_process_complete fires wp_update_plugins() and
+	 * wp_update_themes()), and comparing the new release against the old
+	 * version wrongly re-offered the update just installed. WordPress fills
+	 * ->checked from the files on disk, so it holds the true installed version.
+	 */
+	private function sync_installed_version( object $transient ): void {
+		$installed = $transient->checked[ $this->slug ] ?? '';
+
+		if ( is_string( $installed ) && '' !== $installed ) {
+			$this->current_version = $installed;
+		}
 	}
 
 	/**
@@ -795,6 +815,8 @@ class GitHubUpdater {
 		if ( empty( $transient->checked ) ) {
 			return $transient;
 		}
+
+		$this->sync_installed_version( $transient );
 
 		$release    = $this->get_latest_release();
 		$latest     = $release ? $this->tag_to_version( $release['tag_name'] ) : $this->current_version;

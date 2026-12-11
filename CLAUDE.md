@@ -22,7 +22,7 @@ This repository provides:
 - `release.yml` in the repository root is a reference template only.
 - Do not store active GitHub Actions workflows for release publishing in this repository.
 - For real plugin/theme projects, copy `release.yml` into `.github/workflows/release.yml` in the target project (the `pre-commit` hook does this automatically).
-- The workflows that *do* live in `.github/workflows/` are for the proxy only (see below).
+- The workflows that *do* live in `.github/workflows/` are the proxy's (see below) and `tests.yml`, which runs `composer test` on PHP 8.4 for every pull request to main and every push to main. Release PRs get this check too, so the release waits for passing tests.
 
 ## Expected Downstream Repository Shapes
 
@@ -71,5 +71,6 @@ Keep this copyright reference up to date wherever it appears:
 
 ## Testing and Safety
 
+- Run `composer install` once, then `composer test` to run the PHPUnit suite in `tests/`. WordPress functions are stubbed with Brain Monkey, so no WordPress install is needed. The Composer setup is dev-only; `GitHubUpdater.php` stays dependency-free.
 - Prefer non-destructive changes and preserve existing public API.
 - If changing update hooks or slug detection, explain impact in README.

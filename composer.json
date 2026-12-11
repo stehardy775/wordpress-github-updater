@@ -1,0 +1,23 @@
+{
+  "name": "stehardy775/wordpress-github-updater",
+  "description": "Reusable WordPress updater class for GitHub Release-based plugin and theme updates.",
+  "license": "proprietary",
+  "require": {
+    "php": ">=8.4"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "13.*",
+    "brain/monkey": "2.*"
+  },
+  "scripts": {
+    "test": "phpunit",
+    "deps": "@composer outdated"
+  },
+  "scripts-descriptions": {
+    "test": "Run the PHPUnit suite (WordPress is stubbed with Brain Monkey).",
+    "deps": "Run composer outdated. No packages are held back."
+  },
+  "config": {
+    "sort-packages": true
+  }
+}

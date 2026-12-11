@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Change Log](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- After updating a plugin or theme, WordPress no longer keeps saying the same update is available. Previously the notice stayed until the next update check (up to 12 hours) or a manual "Check for updates".
+
 ## [2.3.6] - 2026-11-12
 
 ### Changed
