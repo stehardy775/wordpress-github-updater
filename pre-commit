@@ -33,14 +33,17 @@ ghu_warn() {
 
 # Echo the tag of the latest release (e.g. v2.3.7); return 1 on failure.
 ghu_latest_tag() {
-  local url
+  local url tag
   if ! url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${GHU_REPO_URL}/releases/latest")"; then
     return 1
   fi
   case "$url" in
-    */releases/tag/?*) echo "${url##*/releases/tag/}" ;;
+    */releases/tag/?*) tag="${url##*/releases/tag/}" ;;
     *) return 1 ;; # no release: GitHub redirects to the releases list
   esac
+  # Only plain version tags (v1.2.3) are trusted; the tag goes into a URL.
+  [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || return 1
+  echo "$tag"
 }
 
 # Echo the version from the first `@version X` line of a file, or nothing.
@@ -191,9 +194,15 @@ elif [[ "${INSTALL_HOOK:-}" == "1" ]]; then
   mkdir -p "$(dirname "$HOOK_PATH")"
 
   TMP_HOOK="$(mktemp)"
-  curl -fsSL "${BASE_URL}/pre-commit" -o "$TMP_HOOK"
+  HOOK_OK=1
+  if ! curl -fsSL "${BASE_URL}/pre-commit" -o "$TMP_HOOK"; then
+    HOOK_OK=0
+    ghu_warn "could not download ${BASE_URL}/pre-commit; leaving the hook unchanged."
+  fi
 
-  if [[ ! -f "$HOOK_PATH" ]]; then
+  if [[ "$HOOK_OK" != "1" ]]; then
+    :
+  elif [[ ! -f "$HOOK_PATH" ]]; then
     cp "$TMP_HOOK" "$HOOK_PATH"
     echo "Installed pre-commit hook -> ${HOOK_PATH}"
   elif grep -qF '# BEGIN wordpress-github-updater' "$HOOK_PATH"; then
@@ -233,14 +242,22 @@ elif [[ "${INSTALL_HOOK:-}" == "1" ]]; then
     echo "  curl -fsSL ${BASE_URL}/pre-commit | bash"
   fi
 
-  chmod +x "$HOOK_PATH"
+  if [[ "$HOOK_OK" == "1" ]]; then
+    chmod +x "$HOOK_PATH"
+  fi
   rm -f "$TMP_HOOK"
 
   # Seed a config file the user can edit, without clobbering an existing one.
   CONF_PATH="${REPO_ROOT}/.githubupdater.conf"
   if [[ ! -f "$CONF_PATH" ]]; then
-    curl -fsSL "${BASE_URL}/.githubupdater.conf" -o "$CONF_PATH"
-    echo "Created .githubupdater.conf (edit to configure paths/packaging)."
+    TMP_CONF="$(mktemp)"
+    if curl -fsSL "${BASE_URL}/.githubupdater.conf" -o "$TMP_CONF"; then
+      cat "$TMP_CONF" > "$CONF_PATH"
+      echo "Created .githubupdater.conf (edit to configure paths/packaging)."
+    else
+      ghu_warn "could not download ${BASE_URL}/.githubupdater.conf; not creating it."
+    fi
+    rm -f "$TMP_CONF"
   else
     echo ".githubupdater.conf already exists; left unchanged."
   fi

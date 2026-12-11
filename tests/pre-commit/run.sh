@@ -223,6 +223,69 @@ test_configured_destinations_respected() {
   [[ "$(version_of "$REPO/lib/GitHubUpdater.php")" == "2.3.7" ]] || fail "wrong version at configured destination"
 }
 
+test_unexpected_tag_names_are_failures() {
+  seed_updater 2.3.6 local
+  release v2.3.7 2.3.7
+  snap includes/GitHubUpdater.php
+  local bad
+  for bad in nightly v2.3.7-rc1 'v2.3.7?x=1'; do
+    # Fixtures exist for the odd tag, so only the tag check can stop an update.
+    if [[ "${bad%%\?*}" != "v2.3.7" ]]; then
+      mkdir -p "$FAKE/${bad%%\?*}" && cp "$FAKE/v2.3.7/"* "$FAKE/${bad%%\?*}/"
+    fi
+    printf '%s' "https://github.com/stehardy775/wordpress-github-updater/releases/tag/${bad}" > "$FAKE/latest"
+    run_in_commit
+    assert_exit_zero
+    assert_output_has "wordpress-github-updater: warning:"
+    assert_same "$REPO/includes/GitHubUpdater.php" "$(snap_path includes/GitHubUpdater.php)" "updater changed for tag $bad"
+  done
+  assert_nothing_staged
+}
+
+# Hook-install tests use the temp repo's own hooks path, never the real repo's.
+release_with_hook() { # <tag> <version>
+  release "$1" "$2"
+  printf '#!/usr/bin/env bash\n# BEGIN wordpress-github-updater\n# fixture-hook\n# END wordpress-github-updater\n' > "$FAKE/$1/pre-commit"
+  printf 'UPDATER_DEST=fixture/GitHubUpdater.php\n' > "$FAKE/$1/.githubupdater.conf"
+}
+
+test_install_hook_without_release_warns_and_skips() {
+  printf '%s' "https://github.com/stehardy775/wordpress-github-updater/releases" > "$FAKE/latest"
+  run_hook INSTALL_HOOK=1
+  assert_exit_zero
+  assert_output_has "wordpress-github-updater: warning:"
+  [[ ! -e "$REPO/.git/hooks/pre-commit" ]] || fail "hook installed without a release"
+  [[ ! -e "$REPO/.githubupdater.conf" ]] || fail "config created without a release"
+}
+
+test_install_hook_download_failure_leaves_hook_alone() {
+  release_with_hook v2.3.7 2.3.7
+  mkdir -p "$REPO/.git/hooks"
+  printf '#!/usr/bin/env bash\necho existing\n' > "$REPO/.git/hooks/pre-commit"
+  cp "$REPO/.git/hooks/pre-commit" "$REPO/../snap-hook"
+  run_hook INSTALL_HOOK=1 FAKE_GH_MISSING=pre-commit
+  assert_exit_zero
+  assert_output_has "wordpress-github-updater: warning:"
+  assert_same "$REPO/.git/hooks/pre-commit" "$REPO/../snap-hook" "existing hook changed after failed download"
+}
+
+test_install_hook_config_download_failure_warns() {
+  release_with_hook v2.3.7 2.3.7
+  run_hook INSTALL_HOOK=1 FAKE_GH_MISSING=.githubupdater.conf
+  assert_exit_zero
+  assert_output_has "wordpress-github-updater: warning:"
+  [[ ! -e "$REPO/.githubupdater.conf" ]] || fail "config created despite failed download"
+}
+
+test_install_hook_happy_path() {
+  release_with_hook v2.3.7 2.3.7
+  run_hook INSTALL_HOOK=1
+  assert_exit_zero
+  assert_same "$REPO/.git/hooks/pre-commit" "$FAKE/v2.3.7/pre-commit" "hook not installed from the tag"
+  [[ -x "$REPO/.git/hooks/pre-commit" ]] || fail "hook not executable"
+  assert_same "$REPO/.githubupdater.conf" "$FAKE/v2.3.7/.githubupdater.conf" "config not seeded from the tag"
+}
+
 # --- Runner ------------------------------------------------------------------
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
