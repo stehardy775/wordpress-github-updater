@@ -38,6 +38,8 @@ Or copy these two files from this repository into your project manually:
 
 > Both paths default to those above, or whatever you set in [`.githubupdater.conf`](#workflow-options). The command must be run within a Git working tree, as it resolves paths via `git rev-parse --show-toplevel`. The plain command **does not** touch your Git hooks — pass `INSTALL_HOOK=1` to also install the auto-update hook (it safely appends to an existing `pre-commit` hook rather than overwriting it) and drop a `.githubupdater.conf` template in your repo root if one isn't already there.
 
+> **Released versions only.** The one-liners fetch the small `pre-commit` script from `main`, but that script then pulls `GitHubUpdater.php` and `release.yml` from the **latest published release** (not from `main`), so changes merged to `main` reach your project only once they have been released.
+
 ### 2. Auto-update (optional)
 
 To keep both files up to date automatically, install `pre-commit` into your project's Git hooks folder. The simplest way is the one-liner from step 1:
@@ -61,7 +63,13 @@ Both approaches preserve an existing `pre-commit` hook and are safe to re-run �
 
 > **Other hook managers are left alone.** If your existing `pre-commit` hook is managed by another tool (Husky, [pre-commit.com](https://pre-commit.com), lefthook) or isn't a shell script, `INSTALL_HOOK=1` detects this and **won't modify it** — it prints how to wire the updater in yourself instead. It only appends to plain, unmanaged shell hooks.
 
-It will now run automatically on every commit. When upstream has changed, the refreshed files are **staged and included in the commit you're making**, so nothing is left behind as an uncommitted change; when they're already current, nothing is touched. Path-limited commits (`git commit -- <paths>`, as some IDEs make) skip the update – Git can't safely stage extra files from a hook in that mode – and it happens on your next normal commit instead.
+It will now run automatically on every commit. It looks up the latest published release and:
+
+- replaces `GitHubUpdater.php` only when the release's `@version` is **newer** than your copy (or your copy is missing or has no version) – it never downgrades;
+- keeps `release.yml` in step with that release, unless your copy of the updater is newer than the release;
+- warns (`wordpress-github-updater: warning: …`) and carries on if GitHub can't be reached, there is no release, or a download fails – nothing is changed and your commit is **not** blocked.
+
+When a newer release is found, the refreshed files are **staged and included in the commit you're making**, so nothing is left behind as an uncommitted change; when they're already current, nothing is touched. Path-limited commits (`git commit -- <paths>`, as some IDEs make) skip the update – Git can't safely stage extra files from a hook in that mode – and it happens on your next normal commit instead.
 
 To run it on demand instead, see [Fetch the latest copy manually via CLI](#3-fetch-the-latest-copy-manually-via-cli) below.
 
@@ -87,7 +95,7 @@ bash pre-commit
 curl -fsSL https://raw.githubusercontent.com/stehardy775/wordpress-github-updater/main/pre-commit | bash
 ```
 
-Each writes the latest files to the configured destinations (or the defaults: `includes/GitHubUpdater.php` and `.github/workflows/release.yml`) and prints what it downloaded. Run by hand, it leaves the updated files unstaged for you to review and commit. The command must be run from within a Git working tree — it uses `git rev-parse --show-toplevel` to resolve paths.
+Each writes the files from the latest published release to the configured destinations (or the defaults: `includes/GitHubUpdater.php` and `.github/workflows/release.yml`) and prints what it downloaded. Run by hand, it leaves the updated files unstaged for you to review and commit. The command must be run from within a Git working tree — it uses `git rev-parse --show-toplevel` to resolve paths.
 
 ---
 

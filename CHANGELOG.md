@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Change Log](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The pre-commit hook (and the one-line install command) now pulls `GitHubUpdater.php` and `release.yml` from the latest published release instead of the `main` branch. Changes on `main` no longer reach your project until they have been released.
+- The hook only replaces `GitHubUpdater.php` when the release is newer than your copy, so it never downgrades it.
+- If GitHub can't be reached, the hook now prints a warning and lets your commit carry on instead of blocking it.
+
 ## [2.3.7] - 2026-12-11
 
 ### Fixed
