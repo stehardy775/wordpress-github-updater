@@ -95,7 +95,7 @@ bash pre-commit
 curl -fsSL https://raw.githubusercontent.com/stehardy775/wordpress-github-updater/main/pre-commit | bash
 ```
 
-Each writes the files from the latest published release to the configured destinations (or the defaults: `includes/GitHubUpdater.php` and `.github/workflows/release.yml`) and prints what it downloaded. Run by hand, it leaves the updated files unstaged for you to review and commit. The command must be run from within a Git working tree — it uses `git rev-parse --show-toplevel` to resolve paths.
+Each writes the files from the latest published release to the configured destinations (or the defaults: `includes/GitHubUpdater.php` and `.github/workflows/release.yml`) and prints what it downloaded. Run by hand, it leaves the updated files unstaged for you to review and commit. The command must be run from within a Git working tree – it uses `git rev-parse --show-toplevel` to resolve paths.
 
 ---
 
