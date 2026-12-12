@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Test stub for curl. Never touches the network.
+#
+# FAKE_GH_ROOT     directory holding `latest` (a tag, or a full URL returned
+#                  verbatim) and <tag>/<filename> fixtures.
+# FAKE_GH_OFFLINE  1 = every call fails with exit 6 (could not resolve host).
+# FAKE_GH_MISSING  filename that fails with exit 22 (HTTP error).
+#
+# Supports exactly the two forms the hook uses:
+#   curl -fsSLI -o /dev/null -w '%{url_effective}' <latest-url>
+#   curl -fsSL <raw-url> -o <file>
+
+if [[ "${FAKE_GH_OFFLINE:-}" == "1" ]]; then
+  exit 6
+fi
+
+args=("$@")
+out=""
+url=""
+head_mode=0
+i=0
+while [[ $i -lt ${#args[@]} ]]; do
+  a="${args[$i]}"
+  case "$a" in
+    -fsSLI) head_mode=1 ;;
+    -fsSL) ;;
+    -o) i=$((i + 1)); out="${args[$i]}" ;;
+    -w) i=$((i + 1)) ;;
+    *) url="$a" ;;
+  esac
+  i=$((i + 1))
+done
+
+if [[ "$head_mode" == "1" ]]; then
+  latest="$(cat "${FAKE_GH_ROOT}/latest")"
+  if [[ "$latest" == http* ]]; then
+    printf '%s' "$latest"
+  else
+    printf '%s' "https://github.com/stehardy775/wordpress-github-updater/releases/tag/${latest}"
+  fi
+  exit 0
+fi
+
+file="${url##*/}"
+rest="${url%/*}"
+tag="${rest##*/}"
+
+if [[ "${FAKE_GH_MISSING:-}" == "$file" ]]; then
+  exit 22
+fi
+if [[ ! -f "${FAKE_GH_ROOT}/${tag}/${file}" ]]; then
+  exit 22
+fi
+cat "${FAKE_GH_ROOT}/${tag}/${file}" > "$out"

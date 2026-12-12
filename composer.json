@@ -10,11 +10,11 @@
     "brain/monkey": "2.*"
   },
   "scripts": {
-    "test": "phpunit",
+    "test": ["phpunit", "bash tests/pre-commit/run.sh"],
     "deps": "@composer outdated"
   },
   "scripts-descriptions": {
-    "test": "Run the PHPUnit suite (WordPress is stubbed with Brain Monkey).",
+    "test": "Run the PHPUnit suite (WordPress is stubbed with Brain Monkey) and the pre-commit hook shell tests.",
     "deps": "Run composer outdated. No packages are held back."
   },
   "config": {
