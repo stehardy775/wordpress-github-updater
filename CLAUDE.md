@@ -22,6 +22,7 @@ This repository provides:
 - `release.yml` in the repository root is a reference template only.
 - Do not store active GitHub Actions workflows for release publishing in this repository.
 - For real plugin/theme projects, copy `release.yml` into `.github/workflows/release.yml` in the target project (the `pre-commit` hook does this automatically).
+- A release bumps the version in two places, kept in step: the `@version` line in `GitHubUpdater.php` and the `# Version:` line in `release.yml`. The hook decides updates by `GitHubUpdater.php`'s version; `release.yml`'s line shows which release a project's copy came from.
 - Projects receive `GitHubUpdater.php` and `release.yml` only from published releases (the hook reads the latest release, never `main`), so a fix reaches them only after a release.
 - The workflows that *do* live in `.github/workflows/` are the proxy's (see below) and `tests.yml`, which runs `composer test` on PHP 8.4 for every pull request to main and every push to main. Release PRs get this check too, so the release waits for passing tests.
 

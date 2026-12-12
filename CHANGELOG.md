@@ -5,7 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Change Log](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.3.8] - 2026-12-12
 
 ### Changed
 
@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The hook only replaces `GitHubUpdater.php` when the release is newer than your copy, so it never downgrades it.
 - Existing projects keep the old hook until you re-run the `INSTALL_HOOK=1` install command once; an installed hook never refreshes itself.
 - If GitHub can't be reached, the hook now prints a warning and lets your commit carry on instead of blocking it.
+
+### Fixed
+
+- The version comment at the top of `release.yml` now matches the release. It had been left at 2.3.4.
 
 ## [2.3.7] - 2026-12-11
 
