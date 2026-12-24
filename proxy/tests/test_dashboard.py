@@ -83,7 +83,7 @@ def test_failed_query_shows_message(client, admin_headers, monkeypatch, failing)
     assert response.status_code == 200 and "Could not query Log Analytics" in response.text
 
 
-def test_empty_count_result_shows_an_empty_dashboard(client, admin_headers, monkeypatch):
+def test_empty_count_result_shows_the_query_error(client, admin_headers, monkeypatch):
     async def fake_run(kql):
         return []
 
@@ -91,4 +91,4 @@ def test_empty_count_result_shows_an_empty_dashboard(client, admin_headers, monk
     monkeypatch.setattr(queries, "run", fake_run)
     response = client.get("/admin", headers=admin_headers)
     assert response.status_code == 200
-    assert "No data." in response.text and "Page 1 of" not in response.text
+    assert "Could not query Log Analytics" in response.text and "Recent requests" not in response.text

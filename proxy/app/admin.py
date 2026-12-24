@@ -52,7 +52,8 @@ def _same_origin(request: Request) -> bool:
 # ---------------------------------------------------------------------------
 
 def _page_number(raw: str | None, total: int) -> tuple[int, int]:
-    """Returns (page, pages). Anything but a plain number means page 1; too high means the last."""
+    """Returns (page, pages). Anything but a plain number means page 1, as does an absurdly
+    long one; any other number that is too high means the last page."""
     pages = max(1, -(-total // PAGE_SIZE))
     # The length cap keeps int() away from absurdly long input.
     page = int(raw) if raw and len(raw) <= 9 and raw.isascii() and raw.isdigit() else 1
@@ -97,8 +98,9 @@ async def dashboard(request: Request) -> Response:
 
     # The total comes first, so that the requested page can be clamped to it.
     recent = None
-    if count is not None:
-        total = count[0]["Count"] if count else 0
+    # A successful count always has a row, so an empty list means the query failed too.
+    if count:
+        total = count[0]["Count"]
         page, pages = _page_number(request.query_params.get("page"), total)
         recent = await queries.run(_recent_kql(page))
 
