@@ -297,6 +297,11 @@ It reuses the `AZUREAPPSERVICE_PUBLISHPROFILE_…` secret Deployment Center crea
 so no extra auth setup is needed. After it deploys, every push to `main` that
 touches `proxy/**` redeploys.
 
+This repo's workflows also write an ID for each run to `proxy/build-id.txt`
+before deploying. Afterwards they wait for `/healthz` to report that ID, because
+Azure can say a deploy is finished while the old version is still answering. If
+the new version doesn't appear, the workflow fails.
+
 **Manual one-off** — if you just want to push without CI:
 
 ```bash
@@ -356,7 +361,7 @@ the server, and signing back in may not ask for a password.
 | `GET /?ghu=release&repo=owner/repo` | GitHub "latest release" JSON. |
 | `GET /?ghu=contents&repo=owner/repo&path=README.md` | GitHub Contents API JSON. |
 | `GET /?ghu=download&repo=owner/repo&tag=v1.2.3[&asset=my.zip]` | The asset (or zipball) streamed as a zip. |
-| `GET /healthz` | Liveness check. |
+| `GET /healthz` | Liveness check, with the ID of the running build (`unknown` unless a deploy workflow set it). |
 | `GET /admin`, `/admin/settings` | Admin UI (Easy Auth). |
 | `GET /admin/requests?page=2` | The recent requests table alone, as an HTML fragment (Easy Auth). `502` if it can't be queried. |
 | `GET /admin/photo` | The signed-in person's picture, or their initials (Easy Auth). |

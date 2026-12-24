@@ -1,6 +1,9 @@
 # Never commit real secrets — .env.example is the template.
 .env
 
+# Build ID (written by the deploy workflows)
+build-id.txt
+
 # Python
 __pycache__/
 *.pyc
