@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Change Log](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A proxy deployment is now reported as successful only once the new version is running. Previously the check could pass while the old version was still answering, hiding a new version that failed to start. `/healthz` now also reports the ID of the running build.
+
 ## [2.4.0] - 2026-12-24
 
 ### Added

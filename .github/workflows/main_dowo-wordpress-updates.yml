@@ -29,10 +29,16 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # Per run, not per commit: the weekly redeploy ships the same commit.
+      BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
+
+      - name: Stamp the build ID
+        run: echo "$BUILD_ID" > proxy/build-id.txt
 
       - name: Deploy proxy/ to Azure Web App
         uses: azure/webapps-deploy@v3
@@ -43,12 +49,9 @@ jobs:
           publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_9005333359714324A3C7E9979FDBF2B7 }}
           package: proxy   # deploy this folder only; Oryx builds requirements.txt
 
+      # Azure says the deploy is done while the old version is still answering,
+      # so wait for this run's build ID rather than any healthy reply.
       - name: Health check
-        run: |
-          url="${{ steps.deploy-to-webapp.outputs.webapp-url }}/healthz"
-          for i in $(seq 1 20); do
-            if curl -fsS --max-time 10 "$url"; then echo; echo "Healthy: $url"; exit 0; fi
-            echo "Attempt $i failed; retrying in 15s..."; sleep 15
-          done
-          echo "::error::$url did not become healthy after deploy"
-          exit 1
+        env:
+          APP_URL: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
+        run: bash .github/scripts/wait_for_deploy.sh "$APP_URL" "$BUILD_ID"

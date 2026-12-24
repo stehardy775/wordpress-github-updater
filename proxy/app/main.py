@@ -32,6 +32,7 @@ import logging
 import os
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -48,6 +49,21 @@ GITHUB_API = "https://api.github.com"
 PROXY_UA = "GitHubUpdater-Proxy/1.0"
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 
+# Written by the deploy workflow, so the check after a deploy can tell the new
+# version from the old one.
+BUILD_ID_FILE = Path(__file__).resolve().parents[1] / "build-id.txt"
+
+
+def _read_build_id(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+# Read once at start-up: the file can be replaced while the old version runs.
+BUILD_ID = _read_build_id(BUILD_ID_FILE)
+
 app = FastAPI(title="GitHubUpdater proxy", docs_url=None, redoc_url=None)
 app.include_router(admin_router)
 
@@ -58,7 +74,9 @@ app.include_router(admin_router)
 
 @app.get("/healthz")
 async def healthz() -> Response:
-    return JSONResponse({"ok": True})
+    return JSONResponse(
+        {"ok": True, "build": BUILD_ID}, headers={"Cache-Control": "no-store"}
+    )
 
 
 @app.get("/")
