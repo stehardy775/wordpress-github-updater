@@ -196,7 +196,7 @@ def test_header_uses_versioned_photo(client, admin_headers):  # GET /admin
 - [ ] **Step 4: Run `.venv/bin/python -m pytest`.** Expected: all pass.
 
 - [ ] **Step 5: Update the docs.**
-  - `proxy/README.md`: file table (`app/photo.py`), Admin UI, Endpoints, running the tests, and an optional "Show profile pictures" part of the Easy Auth step. That part covers: a client secret on the provider, token store on, delegated Microsoft Graph `User.Read`, and `loginParameters` set to `["response_type=code id_token", "scope=openid offline_access profile https://graph.microsoft.com/User.Read"]` using the GET then PUT `az rest` commands on `config/authsettingsv2` from Microsoft's "access Microsoft Graph as the user" tutorial. Link the tutorial, and tell people to delete the downloaded `authsettings.json` and to sign out and in again afterwards.
+  - `proxy/README.md`: file table (`app/photo.py`), Admin UI, Endpoints, running the tests, and an optional "Show profile pictures" part of the Easy Auth step. That part covers: a client secret on the provider, token store on, delegated Microsoft Graph `User.Read`, and `loginParameters` set to `["response_type=code id_token", "scope=openid offline_access profile email https://graph.microsoft.com/User.Read"]` using the GET then PUT `az rest` commands on `config/authsettingsv2` from Microsoft's "access Microsoft Graph as the user" tutorial. Link the tutorial, and tell people to delete the downloaded `authsettings.json` and to sign out and in again afterwards.
   - `CLAUDE.md`: `tests.yml` now also runs the proxy's pytest suite; how to run it; `requirements-dev.txt` is not deployed to production.
   - `CHANGELOG.md`: use the `dowo:changelog` skill, under `[Unreleased]`.
 
