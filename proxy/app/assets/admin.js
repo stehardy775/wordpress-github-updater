@@ -39,4 +39,8 @@
 
   // Back and Forward. The browser has already changed the address.
   window.addEventListener("popstate", () => show(location.href, false));
+
+  // Leaving cancels a load in progress, which some browsers report as a failure. Disown it,
+  // so that it can't pull the person back here.
+  window.addEventListener("beforeunload", () => { latest = undefined; });
 })();
