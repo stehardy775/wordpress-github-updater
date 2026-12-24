@@ -3,6 +3,7 @@ Admin UI (humans), mounted under /admin and protected by App Service Easy Auth
 (Entra). See security.require_admin for the auth model.
 
   GET  /admin                   dashboard — recent requests + summaries from Log Analytics
+  GET  /admin/requests          the recent requests card alone, for paging in place
   GET  /admin/settings          blocklist management
   POST /admin/settings/add      add a block rule
   POST /admin/settings/remove   remove a block rule
@@ -80,6 +81,38 @@ def _recent_kql(page: int) -> str:
     )
 
 
+def _page_numbers(page: int, pages: int) -> list[int | None]:
+    """The pages to offer: the first, the last and those next to this one. None stands for a
+    gap of two or more pages; a single missing page is just listed."""
+    wanted = sorted(n for n in {1, page - 1, page, page + 1, pages} if 1 <= n <= pages)
+    numbers: list[int | None] = []
+    previous = 0
+    for n in wanted:
+        if n - previous == 2:
+            numbers.append(n - 1)
+        elif n - previous > 2:
+            numbers.append(None)
+        numbers.append(n)
+        previous = n
+    return numbers
+
+
+async def _recent_card(raw_page: str | None) -> str | None:
+    """The card of recent requests, or None when Log Analytics couldn't be queried."""
+    # The total comes first, so that the requested page can be clamped to it.
+    count = await queries.run("GhuRequests_CL | count")
+    # A successful count always has a row, so an empty list means the query failed too.
+    if not count:
+        return None
+    total = count[0]["Count"]
+    page, page_count = _page_number(raw_page, total)
+    rows = await queries.run(_recent_kql(page))
+    # The page is clamped to the total, so no rows despite requests means something is wrong.
+    if rows is None or (total and not rows):
+        return None
+    return _recent_requests(rows, page, page_count, total)
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -96,8 +129,8 @@ async def dashboard(request: Request) -> Response:
     if not queries.is_configured():
         return page_of("<p class='muted'>Log Analytics is not configured (set <code>LOGS_WORKSPACE_ID</code>).</p>")
 
-    count, by_repo, by_domain = await asyncio.gather(
-        queries.run("GhuRequests_CL | count"),
+    recent, by_repo, by_domain = await asyncio.gather(
+        _recent_card(request.query_params.get("page")),
         queries.run(
             "GhuRequests_CL | summarize Requests=count(), Sites=dcount(SiteDomain) by Repo "
             "| order by Requests desc | take 20"
@@ -108,17 +141,6 @@ async def dashboard(request: Request) -> Response:
         ),
     )
 
-    # The total comes first, so that the requested page can be clamped to it.
-    recent = None
-    # A successful count always has a row, so an empty list means the query failed too.
-    if count:
-        total = count[0]["Count"]
-        page, page_count = _page_number(request.query_params.get("page"), total)
-        recent = await queries.run(_recent_kql(page))
-        # The page is clamped to the total, so no rows despite requests means something is wrong.
-        if total and not recent:
-            recent = None
-
     if recent is None:
         return page_of("<p class='muted'>Could not query Log Analytics (check the managed identity's role and that data has been ingested).</p>")
 
@@ -127,8 +149,22 @@ async def dashboard(request: Request) -> Response:
         + _top_repositories(by_repo)
         + _top_sites(by_domain)
         + "</div>"
-        + _recent_requests(recent, page, page_count)
+        + recent
+        + pages.script()
     )
+
+
+@router.get("/admin/requests", response_class=HTMLResponse)
+async def recent_requests(request: Request) -> Response:
+    """The recent requests card on its own, without running the summary queries."""
+    _, stop = _guard(request)
+    if stop is not None:
+        return stop
+
+    recent = await _recent_card(request.query_params.get("page")) if queries.is_configured() else None
+    # Any failure status sends the script to the full page, which explains what is wrong.
+    status = 502 if recent is None else 200
+    return HTMLResponse(recent or "", status_code=status, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/admin/settings", response_class=HTMLResponse)
@@ -250,7 +286,7 @@ def _top_sites(rows: list[dict] | None) -> str:
     return pages.card("Top sites", pages.table(["Site", "Requests"], cells, numeric={1}), _PERIOD)
 
 
-def _recent_requests(rows: list[dict], page: int, page_count: int) -> str:
+def _recent_requests(rows: list[dict], page: int, page_count: int, total: int) -> str:
     cells = [
         [
             pages.format_time(r.get("TimeGenerated")),
@@ -263,18 +299,34 @@ def _recent_requests(rows: list[dict], page: int, page_count: int) -> str:
         for r in rows
     ]
     table = pages.table(["Time", "Site", "Repository", "Request", "Version", "Status"], cells)
-    return pages.card("Recent requests", table + _pager(page, page_count), _PERIOD)
+    foot = _foot(page, page_count, total) if rows else ""
+    return pages.card("Recent requests", table + foot, _PERIOD, element_id="requests")
+
+
+def _foot(page: int, page_count: int, total: int) -> str:
+    first = (page - 1) * PAGE_SIZE + 1
+    last = min(page * PAGE_SIZE, total)
+    pager = _pager(page, page_count) if page_count > 1 else ""
+    return f"<div class='foot'><span class='muted'>Showing {first}–{last} of {total}</span>{pager}</div>"
 
 
 def _pager(page: int, page_count: int) -> str:
-    if page_count <= 1:
-        return ""
-    previous = f"<a href='/admin?page={page - 1}'>Previous</a>" if page > 1 else ""
-    following = f"<a href='/admin?page={page + 1}'>Next</a>" if page < page_count else ""
-    return (
-        f"<div class='foot'><span class='muted'>Page {page} of {page_count}</span>"
-        f"<nav class='pager'>{previous}{following}</nav></div>"
-    )
+    def link(number: int, label: str) -> str:
+        return f"<a href='/admin?page={number}'>{label}</a>"
+
+    def step(number: int, label: str) -> str:
+        return link(number, label) if 1 <= number <= page_count else f"<span class='disabled'>{label}</span>"
+
+    def numbered(number: int | None) -> str:
+        if number is None:
+            return "<span class='gap'>…</span>"
+        if number == page:
+            # Focusable from the script only, so that focus has somewhere to go after a swap.
+            return f"<span class='current' aria-current='page' tabindex='-1'>{number}</span>"
+        return link(number, str(number))
+
+    items = [step(page - 1, "Previous"), *map(numbered, _page_numbers(page, page_count)), step(page + 1, "Next")]
+    return f"<nav class='pager' aria-label='Pages'>{''.join(items)}</nav>"
 
 
 def _add_rule_card() -> str:

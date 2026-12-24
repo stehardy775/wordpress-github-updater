@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - The proxy's admin header now shows who is signed in, as a picture that opens a menu with the account name and "Sign out". Initials are shown until you apply the optional Azure settings in `proxy/README.md` ("Show profile pictures") to each app; after that the Microsoft profile photo appears following a fresh sign-in.
-- The dashboard's recent requests can be paged through, 20 at a time, over the last 7 days. Previously only the latest 50 were shown.
+- The dashboard's recent requests can be paged through, 20 at a time, over the last 7 days, with numbered page buttons and a count of where you are. Changing page doesn't reload the whole dashboard. Previously only the latest 50 were shown.
 
 ### Changed
 
+- The proxy's admin pages, including the signed-out and not-permitted pages, have a new look in light and dark.
+- The dashboard's tables are easier to read: clearer headings, UK times, plain names for each kind of request ("Update check", "File lookup", "Download") and coloured status codes.
 - "Sign out" on the proxy now ends only the proxy's session, leaving you signed in to Microsoft. It does not revoke the session on the server, and signing back in may not ask for a password.
 
 ## [2.3.8] - 2026-12-12

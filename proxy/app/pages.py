@@ -1,7 +1,7 @@
 """
 The HTML of the admin pages. Every dynamic value is escaped here or by the
-caller. The stylesheet lives in assets/ and is inlined, so no static route is
-needed.
+caller. The stylesheet and script live in assets/ and are inlined, so no static
+route is needed.
 """
 
 from __future__ import annotations
@@ -15,7 +15,9 @@ from fastapi.responses import HTMLResponse
 
 from . import photo
 
-_CSS = (Path(__file__).parent / "assets" / "admin.css").read_text(encoding="utf-8")
+_ASSETS = Path(__file__).parent / "assets"
+_CSS = (_ASSETS / "admin.css").read_text(encoding="utf-8")
+_JS = (_ASSETS / "admin.js").read_text(encoding="utf-8")
 _UK = ZoneInfo("Europe/London")
 # Spelt out, because strftime's month names follow the server's locale.
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -66,9 +68,13 @@ def status_badge(status) -> str:
 # Parts of a page
 # ---------------------------------------------------------------------------
 
-def card(title: str, inner: str, note: str = "") -> str:
+def card(title: str, inner: str, note: str = "", element_id: str = "") -> str:
     aside = f"<span class='muted small'>{escape(note)}</span>" if note else ""
-    return f"<section class='card'><div class='head'><h2>{escape(title)}</h2>{aside}</div>{inner}</section>"
+    identity = f" id='{escape(element_id)}'" if element_id else ""
+    return (
+        f"<section class='card'{identity}><div class='head'><h2>{escape(title)}</h2>{aside}</div>"
+        f"{inner}</section>"
+    )
 
 
 def table(headings: list[str], rows: list[list[str]], numeric: set[int] = frozenset()) -> str:
@@ -98,6 +104,11 @@ def menu(principal: str) -> str:
         "<form method='post' action='/admin/signout'><button type='submit'>Sign out</button></form>"
         "</div></details>"
     )
+
+
+def script() -> str:
+    """Pages the recent requests in place; only the dashboard needs it."""
+    return f"<script>{_JS}</script>"
 
 
 # ---------------------------------------------------------------------------

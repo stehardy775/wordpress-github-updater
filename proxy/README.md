@@ -37,7 +37,9 @@ blocklist lets you cut off a specific site or repo after the fact.
 | `app/blocklist.py` | Domain/repo blocklist in Table Storage (cached). |
 | `app/logger.py` | Request logging to a Log Analytics custom table (write). |
 | `app/queries.py` | Dashboard reads via the Logs Query API (read). |
-| `app/admin.py` | `/admin` dashboard + settings UI. |
+| `app/admin.py` | `/admin` dashboard + settings routes. |
+| `app/pages.py` | The HTML of the admin pages. |
+| `app/assets/` | The admin stylesheet and paging script, inlined into the pages. |
 | `app/photo.py` | The signed-in person's picture (Microsoft Graph), or their initials. |
 | `startup.sh` | Gunicorn/Uvicorn startup command (versioned in the repo). |
 | `requirements.txt` | Python dependencies. |
@@ -324,9 +326,13 @@ new GitHubUpdater( __FILE__, 'your-org/your-repo', [
 
 ## Admin UI
 
-- **`/admin`** — dashboard: recent requests, top repos, top domains (from Log
-  Analytics, last 7 days). Recent requests are shown 20 to a page, newest first
-  (`/admin?page=2`). New requests can move rows between pages while you browse.
+- **`/admin`** – dashboard: recent requests, top repositories and top sites
+  (from Log Analytics, last 7 days). Times are UK time. Recent requests are
+  shown 20 to a page, newest first, with numbered page buttons. Changing page
+  loads only that table; each page keeps its own address (`/admin?page=2`), so
+  refresh, bookmarks and Back/Forward work. Without JavaScript, or if the table
+  can't be loaded on its own (an expired sign-in, say), the whole page loads
+  instead. New requests can move rows between pages while you browse.
 - **`/admin/settings`** — blocklist: add/remove rules. Each rule is a `domain`
   + `repo`, either of which may be `*` (all). A request is blocked when **both**
   match. Examples:
@@ -352,6 +358,7 @@ the server, and signing back in may not ask for a password.
 | `GET /?ghu=download&repo=owner/repo&tag=v1.2.3[&asset=my.zip]` | The asset (or zipball) streamed as a zip. |
 | `GET /healthz` | Liveness check. |
 | `GET /admin`, `/admin/settings` | Admin UI (Easy Auth). |
+| `GET /admin/requests?page=2` | The recent requests table alone, as an HTML fragment (Easy Auth). `502` if it can't be queried. |
 | `GET /admin/photo` | The signed-in person's picture, or their initials (Easy Auth). |
 | `POST /admin/signout` | Sign out of this app only (same origin; no login needed). |
 | `GET /admin/signed-out` | Confirmation page (no login needed). |
