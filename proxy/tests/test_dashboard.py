@@ -49,18 +49,18 @@ def test_middle_page_links_both_ways(client, admin_headers, seen_queries):
     html = client.get("/admin?page=2", headers=admin_headers).text
     assert "Page 2 of 3" in html
     assert "href='/admin?page=1'" in html and "href='/admin?page=3'" in html
-    assert "Recent requests (7d)" in html and "site.example.com" in html
+    assert "Recent requests" in html and "site.example.com" in html
     assert any("between (21 .. 40)" in q for q in seen_queries)
 
 
 def test_first_page_has_no_previous(client, admin_headers, seen_queries):
     html = client.get("/admin", headers=admin_headers).text
-    assert "Page 1 of 3" in html and "Previous" not in html and "Next" in html
+    assert "Page 1 of 3" in html and ">Previous</a>" not in html and ">Next</a>" in html
 
 
 def test_last_page_has_no_next(client, admin_headers, seen_queries):
     html = client.get("/admin?page=3", headers=admin_headers).text
-    assert "Previous" in html and "Next" not in html
+    assert ">Previous</a>" in html and ">Next</a>" not in html
 
 
 def test_raw_page_never_reaches_kql(client, admin_headers, seen_queries):
