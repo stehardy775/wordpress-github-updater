@@ -148,6 +148,6 @@ def test_header_uses_versioned_photo(client, admin_headers):
     r = client.get("/admin", headers={**admin_headers, "X-MS-TOKEN-AAD-ACCESS-TOKEN": "tok-secret"})
     assert (
         "<summary aria-label='Account menu'><img class='avatar' "
-        f"src='/admin/photo?v={photo.version(NAME)}' alt='' width='32' height='32'></summary>"
+        f"src='/admin/photo?v={photo.version(NAME)}' alt='' width='36' height='36'></summary>"
     ) in r.text
     assert "tok-secret" not in r.text

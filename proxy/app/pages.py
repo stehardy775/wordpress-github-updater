@@ -93,7 +93,7 @@ def menu(principal: str) -> str:
     picture = f"/admin/photo?v={photo.version(principal)}"
     return (
         "<details class='menu'><summary aria-label='Account menu'>"
-        f"<img class='avatar' src='{picture}' alt='' width='32' height='32'></summary>"
+        f"<img class='avatar' src='{picture}' alt='' width='36' height='36'></summary>"
         f"<div class='panel'><span class='muted'>{name}</span>"
         "<form method='post' action='/admin/signout'><button type='submit'>Sign out</button></form>"
         "</div></details>"

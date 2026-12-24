@@ -7,6 +7,7 @@
   --ink: #15242e;
   --muted: #526370;
   --line: #d5dde2;
+  --field: #788a96;
   --accent: #0e6473;
   --on-accent: #fff;
   --ok: #17604f;
@@ -23,6 +24,7 @@
     --ink: #e3eaee;
     --muted: #95a7b2;
     --line: #2a3a45;
+    --field: #627785;
     --accent: #6cc3cf;
     --on-accent: #0c1d22;
     --ok: #8ed6bf;
@@ -75,6 +77,8 @@ nav.main a {
 }
 
 nav.main a:hover { color: var(--ink); }
+/* Inside the link: the header sits against the top of the window, which would hide the outline. */
+nav.main a:focus-visible { outline-offset: -3px; }
 nav.main a[aria-current] { color: var(--ink); border-bottom-color: var(--accent); }
 
 /* Account menu */
@@ -173,7 +177,7 @@ input {
   height: 40px;
   padding: 0 12px;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field);
   border-radius: 6px;
   color: var(--ink);
   font: inherit;

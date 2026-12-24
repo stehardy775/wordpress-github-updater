@@ -1,6 +1,8 @@
 """The look of the admin pages: formatting, tables and the page shells."""
 
+import re
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -144,6 +146,32 @@ def test_settings_escapes_rules(client, admin_headers, rules):
     assert "<span class='muted'>&lt;who&gt;</span>" in html
     assert "<input type='hidden' name='repo' value='a&#x27;b'>" in html
     assert "<button class='danger' type='submit'>Remove</button>" in html
+    assert "<th class='number'></th>" in html and "<td class='number'><form method='post'" in html
+
+
+def _contrast(first: str, second: str) -> float:
+    """The WCAG contrast ratio of two #rgb or #rrggbb colours."""
+
+    def luminance(colour: str) -> float:
+        digits = colour.lstrip("#")
+        if len(digits) == 3:
+            digits = "".join(d * 2 for d in digits)
+        channels = [int(digits[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        r, g, b = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    high, low = sorted((luminance(first), luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_field_borders_stand_out_in_both_schemes():
+    css = (Path(pages.__file__).parent / "assets" / "admin.css").read_text(encoding="utf-8")
+    fields = re.findall(r"--field: (#[0-9a-f]+);", css)
+    surfaces = re.findall(r"--surface: (#[0-9a-f]+);", css)
+    assert len(fields) == len(surfaces) == 2
+    for field, surface in zip(fields, surfaces):
+        assert _contrast(field, surface) >= 3
+    assert "border: 1px solid var(--field);" in re.search(r"\ninput \{[^}]*\}", css).group()
 
 
 def test_signed_out_page(client):

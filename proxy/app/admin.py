@@ -306,7 +306,7 @@ def _rules_card(rules: list[dict]) -> str:
         for r in rules
     ]
     inner = (
-        pages.table(["Domain", "Repo", "Note", "Added by", ""], rows)
+        pages.table(["Domain", "Repo", "Note", "Added by", ""], rows, numeric={4})
         if rows
         else "<div class='content'><p class='muted'>No block rules.</p></div>"
     )
