@@ -134,7 +134,7 @@ def html_page(title: str, body: str, principal: str | None, active: str = "") ->
     return _document(
         title,
         f"<header><div class='wrap'><span class='name'>GitHubUpdater</span>{account}</div></header>"
-        f"<main class='wrap'>{body}</main>",
+        f"<main class='wrap'><h1 class='visually-hidden'>{escape(title)}</h1>{body}</main>",
     )
 
 

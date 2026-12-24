@@ -241,6 +241,9 @@ button.danger:hover { background: var(--bad-ground); filter: none; }
 .out .button { display: block; padding-block: 11px; }
 .out p.after { margin: 12px 0 0; text-align: center; }
 
+/* Read out by screen readers, but not shown */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* Narrow screens */
 @media (max-width: 800px) {
   .wrap { padding-left: 16px; padding-right: 16px; }

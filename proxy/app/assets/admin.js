@@ -3,9 +3,11 @@
 (() => {
   const card = () => document.getElementById("requests");
   let latest;
+  let leaving = false;
 
   async function show(address, fromClick) {
     latest?.abort();
+    leaving = false;
     const request = (latest = new AbortController());
     card().setAttribute("aria-busy", "true");
 
@@ -24,6 +26,10 @@
     } catch {
       // Includes being aborted by a newer request, which must carry on undisturbed.
       if (request !== latest) return;
+      if (leaving) {
+        card().removeAttribute("aria-busy");
+        return;
+      }
       if (fromClick) location.assign(address);
       else location.reload();
     }
@@ -40,7 +46,14 @@
   // Back and Forward. The browser has already changed the address.
   window.addEventListener("popstate", () => show(location.href, false));
 
-  // Leaving cancels a load in progress, which some browsers report as a failure. Disown it,
-  // so that it can't pull the person back here.
-  window.addEventListener("beforeunload", () => { latest = undefined; });
+  // Leaving cancels a load in progress, which some browsers report as a failure. Note it, so
+  // that the fallback doesn't pull the person back here. Not every browser sends both events.
+  const leave = () => { leaving = true; };
+  window.addEventListener("beforeunload", leave);
+  window.addEventListener("pagehide", leave);
+
+  // Restored by Back with a load cut short: start afresh.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && card()?.hasAttribute("aria-busy")) location.reload();
+  });
 })();

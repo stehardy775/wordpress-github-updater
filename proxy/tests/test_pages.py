@@ -116,6 +116,7 @@ def test_header_and_page_share_the_container(client, admin_headers, stub_rows):
     assert "<a href='/admin' aria-current='page'>Dashboard</a>" in html
     assert "<a href='/admin/settings'>Settings</a>" in html
     assert "max-width: 1440px" in html
+    assert html.count("<h1") == 1 and "<h1 class='visually-hidden'>Dashboard</h1>" in html
     assert response.headers["cache-control"] == "no-store"
 
 
