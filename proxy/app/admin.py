@@ -237,9 +237,9 @@ async def signout(request: Request) -> Response:
 @router.get("/admin/signed-out", response_class=HTMLResponse)
 async def signed_out() -> Response:
     body = (
-        "<h2>You're signed out</h2>"
+        "<section class='card'><h2 class='title'>You're signed out</h2>"
         "<p>You've signed out of GitHubUpdater. You're still signed in to Microsoft.</p>"
-        "<p><a href='/admin'>Sign in again</a></p>"
+        "<p><a href='/admin'>Sign in again</a></p></section>"
     )
     return _html("Signed out", body, None)
 
@@ -315,6 +315,7 @@ def _page(title: str, body: str, principal: str | None) -> str:
         ".grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:760px){.grid{grid-template-columns:1fr}}"
         ".card{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:16px;margin-bottom:16px;overflow-x:auto}"
         "h1{font-size:16px;margin:0}h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#667;margin:0 0 10px}"
+        "h2.title{font-size:18px;text-transform:none;letter-spacing:normal;color:inherit}"
         "table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #eceef1;white-space:nowrap}"
         "th{background:#f2f4f7;font-size:12px;color:#556}"
         ".pager{display:flex;gap:12px;margin-top:10px}"
