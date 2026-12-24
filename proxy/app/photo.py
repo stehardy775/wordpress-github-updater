@@ -30,7 +30,7 @@ def initials(principal: str) -> str:
 def initials_svg(principal: str) -> str:
     return (
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'>"
-        "<rect width='96' height='96' fill='#2b6cb0'/>"
+        "<rect width='96' height='96' fill='#0e6473'/>"
         "<text x='48' y='48' dy='.35em' text-anchor='middle' fill='#fff' "
         f"font-family='system-ui,sans-serif' font-size='38' font-weight='600'>{escape(initials(principal))}</text>"
         "</svg>"

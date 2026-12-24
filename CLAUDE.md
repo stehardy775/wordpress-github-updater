@@ -69,7 +69,7 @@ Keep this copyright reference up to date wherever it appears:
 - Its HTTP contract must stay compatible with `GitHubUpdater.php` – the WordPress side should need no changes when the proxy changes.
 - Deployed to two Azure App Services (`dowo-wordpress-updates`, `lumeniq-wordpress-updates`) by `.github/workflows/main_*.yml`. Only the `proxy/` folder is deployed; Oryx installs `proxy/requirements.txt` on the platform. Deploys run on push to `proxy/**`, weekly (Monday 10:00 UTC, to pick up patched transitive dependencies), and on demand, followed by a `/healthz` check. Keep both deploy workflows in step; `main_lumeniq-wordpress-updates.yml` uses CRLF line endings – preserve them.
 - `proxy-dependency-audit.yml` runs `pip-audit -r requirements.txt` against a fresh install (weekly and on proxy changes) and uploads SARIF via `.github/scripts/pip_audit_to_sarif.py`. Running `pip-audit` with no arguments locally audits the local `.venv` instead, which can be stale – refresh it with `pip install --upgrade --upgrade-strategy eager -r requirements.txt`.
-- `requirements.txt` pins direct dependencies to minor ranges (`==X.Y.*`); transitive dependencies are unpinned.
+- `requirements.txt` pins direct dependencies to minor ranges (`==X.Y.*`), except `tzdata` (`>=2026.1`, as its versions are numbered by year); transitive dependencies are unpinned.
 - Proxy tests live in `proxy/tests/`. From `proxy/`, run `pip install -r requirements-dev.txt` once, then `python -m pytest`; `tests.yml` runs them too. `requirements-dev.txt` is not installed in production.
 
 ## Testing and Safety

@@ -3,6 +3,7 @@ Admin UI (humans), mounted under /admin and protected by App Service Easy Auth
 (Entra). See security.require_admin for the auth model.
 
   GET  /admin                   dashboard — recent requests + summaries from Log Analytics
+  GET  /admin/requests          the recent requests card alone, for paging in place
   GET  /admin/settings          blocklist management
   POST /admin/settings/add      add a block rule
   POST /admin/settings/remove   remove a block rule
@@ -20,7 +21,7 @@ from html import escape
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from . import blocklist, photo, queries
+from . import blocklist, pages, photo, queries
 from .security import require_admin
 
 router = APIRouter()
@@ -40,11 +41,11 @@ def _guard(request: Request):
     if name is None:
         # Signing out of this app alone would sign the same account straight back in.
         body = (
-            "<p>Your account is not permitted.</p>"
-            "<p><a href='/.auth/logout?post_logout_redirect_uri=/admin'>Use a different account</a></p>"
-            "<p class='muted'>This signs you out of Microsoft.</p>"
+            "<p class='muted'>Your account is not permitted.</p>"
+            "<a class='button' href='/.auth/logout?post_logout_redirect_uri=/admin'>Use a different account</a>"
+            "<p class='muted small after'>This signs you out of Microsoft.</p>"
         )
-        return None, _html("Forbidden", body, None, status_code=403)
+        return None, pages.centred_page("Forbidden", "You don't have access", body, status_code=403)
     return name, None
 
 
@@ -80,6 +81,38 @@ def _recent_kql(page: int) -> str:
     )
 
 
+def _page_numbers(page: int, pages: int) -> list[int | None]:
+    """The pages to offer: the first, the last and those next to this one. None stands for a
+    gap of two or more pages; a single missing page is just listed."""
+    wanted = sorted(n for n in {1, page - 1, page, page + 1, pages} if 1 <= n <= pages)
+    numbers: list[int | None] = []
+    previous = 0
+    for n in wanted:
+        if n - previous == 2:
+            numbers.append(n - 1)
+        elif n - previous > 2:
+            numbers.append(None)
+        numbers.append(n)
+        previous = n
+    return numbers
+
+
+async def _recent_card(raw_page: str | None) -> str | None:
+    """The card of recent requests, or None when Log Analytics couldn't be queried."""
+    # The total comes first, so that the requested page can be clamped to it.
+    count = await queries.run("GhuRequests_CL | count")
+    # A successful count always has a row, so an empty list means the query failed too.
+    if not count:
+        return None
+    total = count[0]["Count"]
+    page, page_count = _page_number(raw_page, total)
+    rows = await queries.run(_recent_kql(page))
+    # The page is clamped to the total, so no rows despite requests means something is wrong.
+    if rows is None or (total and not rows):
+        return None
+    return _recent_requests(rows, page, page_count, total)
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -90,12 +123,14 @@ async def dashboard(request: Request) -> Response:
     if stop is not None:
         return stop
 
-    if not queries.is_configured():
-        body = "<p class='muted'>Log Analytics is not configured (set <code>LOGS_WORKSPACE_ID</code>).</p>"
-        return _html("Dashboard", body, principal)
+    def page_of(body: str) -> HTMLResponse:
+        return pages.html_page("Dashboard", body, principal, active="dashboard")
 
-    count, by_repo, by_domain = await asyncio.gather(
-        queries.run("GhuRequests_CL | count"),
+    if not queries.is_configured():
+        return page_of("<p class='muted'>Log Analytics is not configured (set <code>LOGS_WORKSPACE_ID</code>).</p>")
+
+    recent, by_repo, by_domain = await asyncio.gather(
+        _recent_card(request.query_params.get("page")),
         queries.run(
             "GhuRequests_CL | summarize Requests=count(), Sites=dcount(SiteDomain) by Repo "
             "| order by Requests desc | take 20"
@@ -106,32 +141,30 @@ async def dashboard(request: Request) -> Response:
         ),
     )
 
-    # The total comes first, so that the requested page can be clamped to it.
-    recent = None
-    # A successful count always has a row, so an empty list means the query failed too.
-    if count:
-        total = count[0]["Count"]
-        page, pages = _page_number(request.query_params.get("page"), total)
-        recent = await queries.run(_recent_kql(page))
-        # The page is clamped to the total, so no rows despite requests means something is wrong.
-        if total and not recent:
-            recent = None
-
     if recent is None:
-        body = "<p class='muted'>Could not query Log Analytics (check the managed identity's role and that data has been ingested).</p>"
-        return _html("Dashboard", body, principal)
+        return page_of("<p class='muted'>Could not query Log Analytics (check the managed identity's role and that data has been ingested).</p>")
 
-    body = (
+    return page_of(
         "<div class='grid'>"
-        + _card("Top repositories (7d)", _table(by_repo, ["Repo", "Requests", "Sites"]))
-        + _card("Top domains (7d)", _table(by_domain, ["SiteDomain", "Requests"]))
+        + _top_repositories(by_repo)
+        + _top_sites(by_domain)
         + "</div>"
-        + _card(
-            "Recent requests (7d)",
-            _table(recent, ["TimeGenerated", "SiteDomain", "Repo", "Action", "Tag", "Status"]) + _pager(page, pages),
-        )
+        + recent
+        + pages.script()
     )
-    return _html("Dashboard", body, principal)
+
+
+@router.get("/admin/requests", response_class=HTMLResponse)
+async def recent_requests(request: Request) -> Response:
+    """The recent requests card on its own, without running the summary queries."""
+    _, stop = _guard(request)
+    if stop is not None:
+        return stop
+
+    recent = await _recent_card(request.query_params.get("page")) if queries.is_configured() else None
+    # Any failure status sends the script to the full page, which explains what is wrong.
+    status = 502 if recent is None else 200
+    return HTMLResponse(recent or "", status_code=status, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/admin/settings", response_class=HTMLResponse)
@@ -140,48 +173,14 @@ async def settings(request: Request) -> Response:
     if stop is not None:
         return stop
 
+    def page_of(body: str) -> HTMLResponse:
+        return pages.html_page("Settings", body, principal, active="settings")
+
     if not blocklist.is_configured():
-        body = "<p class='muted'>Blocklist storage is not configured (set <code>GHU_STORAGE_ACCOUNT</code>).</p>"
-        return _html("Settings", body, principal)
+        return page_of("<p class='muted'>Blocklist storage is not configured (set <code>GHU_STORAGE_ACCOUNT</code>).</p>")
 
     rules = await blocklist.get_rules(force=True)
-
-    rows = ""
-    for r in rules:
-        rows += (
-            "<tr>"
-            f"<td>{escape(r['domain'])}</td>"
-            f"<td>{escape(r['repo'])}</td>"
-            f"<td>{escape(r.get('note', ''))}</td>"
-            f"<td class='muted'>{escape(r.get('created_by', ''))}</td>"
-            "<td><form method='post' action='/admin/settings/remove' class='inline'>"
-            f"<input type='hidden' name='domain' value='{escape(r['domain'])}'>"
-            f"<input type='hidden' name='repo' value='{escape(r['repo'])}'>"
-            "<button class='danger' type='submit'>Remove</button></form></td>"
-            "</tr>"
-        )
-    if not rows:
-        rows = "<tr><td colspan='5' class='muted'>No block rules.</td></tr>"
-
-    body = (
-        _card(
-            "Add block rule",
-            "<form method='post' action='/admin/settings/add' class='form'>"
-            "<label>Domain <input name='domain' placeholder='* (all) or site.example.com'></label>"
-            "<label>Repo <input name='repo' placeholder='* (all) or owner/repo'></label>"
-            "<label>Note <input name='note' placeholder='optional'></label>"
-            "<button type='submit'>Add block</button>"
-            "</form>"
-            "<p class='muted'>Leave a field as <code>*</code> (or blank) to match all. "
-            "A request is blocked when both fields match.</p>",
-        )
-        + _card(
-            "Current blocks",
-            "<table><thead><tr><th>Domain</th><th>Repo</th><th>Note</th><th>Added by</th><th></th></tr></thead>"
-            f"<tbody>{rows}</tbody></table>",
-        )
-    )
-    return _html("Settings", body, principal)
+    return page_of(_add_rule_card() + _rules_card(rules))
 
 
 @router.post("/admin/settings/add")
@@ -262,100 +261,105 @@ async def signout(request: Request) -> Response:
 @router.get("/admin/signed-out", response_class=HTMLResponse)
 async def signed_out() -> Response:
     body = (
-        "<section class='card'><h2 class='title'>You're signed out</h2>"
-        "<p>You've signed out of GitHubUpdater. You're still signed in to Microsoft.</p>"
-        "<p><a href='/admin'>Sign in again</a></p></section>"
+        "<p class='muted'>You're still signed in to Microsoft, so signing back in may not ask for your password.</p>"
+        "<a class='button' href='/admin'>Sign in again</a>"
     )
-    return _html("Signed out", body, None)
+    return pages.centred_page("Signed out", "You're signed out", body)
 
 
 # ---------------------------------------------------------------------------
 # Rendering (all dynamic values escaped)
 # ---------------------------------------------------------------------------
 
-def _table(rows: list[dict] | None, columns: list[str]) -> str:
-    head = "".join(f"<th>{escape(c)}</th>" for c in columns)
-    if not rows:
-        body = f"<tr><td colspan='{len(columns)}' class='muted'>No data.</td></tr>"
-    else:
-        body = ""
-        for row in rows:
-            cells = "".join(f"<td>{escape(str(row.get(c, '') if row.get(c) is not None else ''))}</td>" for c in columns)
-            body += f"<tr>{cells}</tr>"
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+_PERIOD = "Last 7 days"
 
 
-def _pager(page: int, pages: int) -> str:
-    if pages <= 1:
-        return ""
-    previous = f"<a href='/admin?page={page - 1}'>Previous</a>" if page > 1 else ""
-    following = f"<a href='/admin?page={page + 1}'>Next</a>" if page < pages else ""
-    return f"<nav class='pager'>{previous}<span class='muted'>Page {page} of {pages}</span>{following}</nav>"
-
-
-def _card(title: str, inner: str) -> str:
-    return f"<section class='card'><h2>{escape(title)}</h2>{inner}</section>"
-
-
-def _menu(principal: str) -> str:
-    """The account dropdown. A native <details>, so it works from the keyboard without JavaScript."""
-    name = escape(principal)
-    picture = f"/admin/photo?v={photo.version(principal)}"
-    return (
-        "<details class='menu'><summary aria-label='Account menu'>"
-        f"<img class='avatar' src='{picture}' alt='' width='32' height='32'></summary>"
-        f"<div class='panel'><span class='muted'>{name}</span>"
-        "<form method='post' action='/admin/signout'><button type='submit'>Sign out</button></form>"
-        "</div></details>"
+def _top_repositories(rows: list[dict] | None) -> str:
+    cells = [[pages.text(r.get(c)) for c in ("Repo", "Requests", "Sites")] for r in rows or []]
+    return pages.card(
+        "Top repositories", pages.table(["Repository", "Requests", "Sites"], cells, numeric={1, 2}), _PERIOD
     )
 
 
-def _html(title: str, body: str, principal: str | None, status_code: int = 200) -> HTMLResponse:
-    """An admin page. Never cached, so it can't be shown again after signing out."""
-    return HTMLResponse(
-        _page(title, body, principal), status_code=status_code, headers={"Cache-Control": "no-store"}
+def _top_sites(rows: list[dict] | None) -> str:
+    cells = [[pages.text(r.get(c)) for c in ("SiteDomain", "Requests")] for r in rows or []]
+    return pages.card("Top sites", pages.table(["Site", "Requests"], cells, numeric={1}), _PERIOD)
+
+
+def _recent_requests(rows: list[dict], page: int, page_count: int, total: int) -> str:
+    cells = [
+        [
+            pages.format_time(r.get("TimeGenerated")),
+            pages.text(r.get("SiteDomain")),
+            pages.text(r.get("Repo")),
+            pages.request_label(r.get("Action")),
+            pages.text(r.get("Tag")),
+            pages.status_badge(r.get("Status")),
+        ]
+        for r in rows
+    ]
+    table = pages.table(["Time", "Site", "Repository", "Request", "Version", "Status"], cells)
+    foot = _foot(page, page_count, total) if rows else ""
+    return pages.card("Recent requests", table + foot, _PERIOD, element_id="requests")
+
+
+def _foot(page: int, page_count: int, total: int) -> str:
+    first = (page - 1) * PAGE_SIZE + 1
+    last = min(page * PAGE_SIZE, total)
+    pager = _pager(page, page_count) if page_count > 1 else ""
+    return f"<div class='foot'><span class='muted'>Showing {first}–{last} of {total}</span>{pager}</div>"
+
+
+def _pager(page: int, page_count: int) -> str:
+    def link(number: int, label: str) -> str:
+        return f"<a href='/admin?page={number}'>{label}</a>"
+
+    def step(number: int, label: str) -> str:
+        return link(number, label) if 1 <= number <= page_count else f"<span class='disabled'>{label}</span>"
+
+    def numbered(number: int | None) -> str:
+        if number is None:
+            return "<span class='gap'>…</span>"
+        if number == page:
+            # Focusable from the script only, so that focus has somewhere to go after a swap.
+            return f"<span class='current' aria-current='page' tabindex='-1'>{number}</span>"
+        return link(number, str(number))
+
+    items = [step(page - 1, "Previous"), *map(numbered, _page_numbers(page, page_count)), step(page + 1, "Next")]
+    return f"<nav class='pager' aria-label='Pages'>{''.join(items)}</nav>"
+
+
+def _add_rule_card() -> str:
+    return pages.card(
+        "Add block rule",
+        "<div class='content'><form method='post' action='/admin/settings/add' class='form'>"
+        "<label>Domain <input name='domain' placeholder='* (all) or site.example.com'></label>"
+        "<label>Repo <input name='repo' placeholder='* (all) or owner/repo'></label>"
+        "<label>Note <input name='note' placeholder='optional'></label>"
+        "<button type='submit'>Add block</button>"
+        "</form>"
+        "<p class='muted'>Leave a field as <code>*</code> (or blank) to match all. "
+        "A request is blocked when both fields match.</p></div>",
     )
 
 
-def _page(title: str, body: str, principal: str | None) -> str:
-    """The page shell. The navigation and account menu appear only for a permitted user."""
-    account = (
-        "<nav><a href='/admin'>Dashboard</a><a href='/admin/settings'>Settings</a></nav>" + _menu(principal)
-        if principal
-        else ""
+def _rules_card(rules: list[dict]) -> str:
+    rows = [
+        [
+            pages.text(r["domain"]),
+            pages.text(r["repo"]),
+            pages.text(r.get("note")),
+            f"<span class='muted'>{pages.text(r.get('created_by'))}</span>",
+            "<form method='post' action='/admin/settings/remove'>"
+            f"<input type='hidden' name='domain' value='{escape(r['domain'])}'>"
+            f"<input type='hidden' name='repo' value='{escape(r['repo'])}'>"
+            "<button class='danger' type='submit'>Remove</button></form>",
+        ]
+        for r in rules
+    ]
+    inner = (
+        pages.table(["Domain", "Repo", "Note", "Added by", ""], rows, numeric={4})
+        if rows
+        else "<div class='content'><p class='muted'>No block rules.</p></div>"
     )
-    return (
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        f"<meta name='viewport' content='width=device-width, initial-scale=1'><title>{escape(title)} · GitHubUpdater proxy</title>"
-        "<style>"
-        ":root{color-scheme:light dark}"
-        "body{font:14px/1.5 Avenir,system-ui,sans-serif;margin:0;background:#f6f7f9;color:#111}"
-        "@media(prefers-color-scheme:dark){body{background:#15171a;color:#e7e9ec}.card{background:#1d2024!important;border-color:#2a2e34!important}th{background:#23272d!important}}"
-        "header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid #d9dde2;background:#fff}"
-        "@media(prefers-color-scheme:dark){header{background:#1d2024;border-color:#2a2e34}}"
-        "header nav a{margin-right:14px;text-decoration:none;color:inherit;font-weight:600}"
-        ".menu{margin-left:auto;position:relative}"
-        ".menu summary{display:flex;cursor:pointer;list-style:none;border-radius:50%}.menu summary::-webkit-details-marker{display:none}"
-        ".avatar{border-radius:50%;object-fit:cover}"
-        ".menu .panel{position:absolute;right:0;top:calc(100% + 8px);z-index:10;display:flex;flex-direction:column;gap:10px;"
-        "padding:12px;white-space:nowrap;background:#fff;border:1px solid #d9dde2;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15)}"
-        "@media(prefers-color-scheme:dark){.menu .panel{background:#1d2024;border-color:#2a2e34}}"
-        "main{max-width:1100px;margin:0 auto;padding:20px}"
-        ".grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:760px){.grid{grid-template-columns:1fr}}"
-        ".card{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:16px;margin-bottom:16px;overflow-x:auto}"
-        "h1{font-size:16px;margin:0}h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#667;margin:0 0 10px}"
-        "h2.title{font-size:18px;text-transform:none;letter-spacing:normal;color:inherit}"
-        "table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #eceef1;white-space:nowrap}"
-        "th{background:#f2f4f7;font-size:12px;color:#556}"
-        ".pager{display:flex;gap:12px;margin-top:10px}"
-        ".muted{color:#889}.form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#667}"
-        "input{padding:6px 8px;border:1px solid #c8cdd4;border-radius:6px;background:transparent;color:inherit;min-width:200px}.form button{padding:7px 12px;border:0;border-radius:6px;background:#2b6cb0;color:#fff;font-weight:600;cursor:pointer}"
-        "button{padding:7px 12px;border:0;border-radius:6px;background:#2b6cb0;color:#fff;font-weight:600;cursor:pointer}"
-        "button.danger{background:#c53030}.inline{display:inline}"
-        "</style></head><body>"
-        "<header><h1>GitHubUpdater</h1>"
-        f"{account}"
-        "</header><main>"
-        f"{body}"
-        "</main></body></html>"
-    )
+    return pages.card("Current blocks", inner)

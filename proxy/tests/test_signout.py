@@ -26,8 +26,8 @@ def test_signout_rejects_other_origins(client):
 def test_signed_out_page_needs_no_login(client):
     r = client.get("/admin/signed-out")
     assert r.status_code == 200
-    assert "<section class='card'><h2 class='title'>You're signed out</h2>" in r.text
-    assert "You've signed out of GitHubUpdater. You're still signed in to Microsoft." in r.text
+    assert "<h1>You're signed out</h1>" in r.text
+    assert "You're still signed in to Microsoft, so signing back in may not ask for your password." in r.text
     assert "href='/admin'" in r.text and "Sign in again" in r.text
     assert "<details" not in r.text and "/admin/settings" not in r.text
     assert r.headers["cache-control"] == "no-store"
