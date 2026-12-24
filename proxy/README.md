@@ -154,9 +154,14 @@ access token for them. Do this once for **each** app. It follows Microsoft's
 tutorial,
 [access Microsoft Graph as the user](https://learn.microsoft.com/en-us/azure/app-service/scenario-secure-app-access-microsoft-graph-as-user).
 
+Do one app all the way through, to step 7, before starting the other. Before
+you start, sign in to its `/admin` and note the account name shown in the menu
+(top right).
+
 1. **Permission.** In the Microsoft Entra admin centre, open the app's
    registration → **API permissions** → **Add a permission** → **Microsoft
-   Graph** → **Delegated permissions** → **User.Read**.
+   Graph** → **Delegated permissions** → **User.Read**. If your tenant restricts
+   user consent, an administrator must also select **Grant admin consent**.
 2. **Client secret.** The Microsoft provider needs one. An app registration
    created by the portal when you added the provider normally has one already, held in the
    app setting `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET`; if so, leave it. If
@@ -200,9 +205,13 @@ tutorial,
      ```json
      "loginParameters": [
        "response_type=code id_token",
-       "scope=openid offline_access profile https://graph.microsoft.com/User.Read"
+       "scope=openid offline_access profile email https://graph.microsoft.com/User.Read"
      ]
      ```
+
+     `email` is an addition to the tutorial's value. Easy Auth asks for it by
+     default, and dropping it could change the account name the proxy sees, which
+     would lock out people listed in `GHU_ADMINS`.
 
    - Under `properties` → `login` → `tokenStore`, make sure `enabled` is `true`
      (the token store), adding it if it's missing. This is a different `login`
@@ -218,16 +227,18 @@ tutorial,
    ```
 
    Download the files afresh for each app; never upload one app's file to another.
-6. **Sign out and in again.** The setting can take several minutes to take
-   effect. The initials are cached for 5 minutes, so the photo may not appear
-   straight away.
-7. **If sign-in works,** delete both files:
+6. **Wait, then sign out and in again.** The settings can take several minutes to
+   take effect, so signing in sooner proves nothing.
+7. **Check the dashboard.** It has worked only if, after that wait and a fresh
+   sign-in, the dashboard opens with the same account name in the menu as before
+   (ideally with your photo showing; the initials are cached for 5 minutes, so it
+   may not appear straight away). Only then, delete both files:
 
    ```bash
    rm ~/ghu-auth/{WEBAPP_NAME}.original.json ~/ghu-auth/{WEBAPP_NAME}.edited.json
    ```
 
-   **If it doesn't,** restore the original settings:
+   **Otherwise,** restore the original settings:
 
    ```bash
    az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2?api-version=2024-11-01' --body "@$HOME/ghu-auth/{WEBAPP_NAME}.original.json"

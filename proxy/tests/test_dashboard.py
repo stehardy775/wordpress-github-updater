@@ -103,3 +103,15 @@ def test_no_requests_yet_shows_an_empty_dashboard(client, admin_headers, monkeyp
     response = client.get("/admin", headers=admin_headers)
     assert response.status_code == 200
     assert "No data." in response.text and "Page 1 of" not in response.text
+
+
+def test_no_rows_despite_requests_shows_the_query_error(client, admin_headers, monkeypatch):
+    async def fake_run(kql):
+        return [{"Count": 45}] if "| count" in kql else []
+
+    monkeypatch.setenv("LOGS_WORKSPACE_ID", "workspace")
+    monkeypatch.setattr(queries, "run", fake_run)
+    response = client.get("/admin", headers=admin_headers)
+    assert response.status_code == 200
+    assert "Could not query Log Analytics" in response.text
+    assert "Recent requests" not in response.text and "No data." not in response.text

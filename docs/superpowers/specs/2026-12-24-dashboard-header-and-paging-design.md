@@ -58,7 +58,7 @@ concurrently. New requests arriving can shift rows between pages; accepted.
 - Azure change on both apps, applied by hand: token store on, a client secret on
   the provider, delegated `User.Read`, and login parameters
   `response_type=code id_token` and
-  `scope=openid offline_access profile https://graph.microsoft.com/User.Read`.
+  `scope=openid offline_access profile email https://graph.microsoft.com/User.Read`.
   Until then initials show.
 - App-only sign-out is not documented by Microsoft, nor is the cookie's name on
   the pages checked. It must be verified on a live app after deployment.

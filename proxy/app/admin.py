@@ -113,6 +113,9 @@ async def dashboard(request: Request) -> Response:
         total = count[0]["Count"]
         page, pages = _page_number(request.query_params.get("page"), total)
         recent = await queries.run(_recent_kql(page))
+        # The page is clamped to the total, so no rows despite requests means something is wrong.
+        if total and not recent:
+            recent = None
 
     if recent is None:
         body = "<p class='muted'>Could not query Log Analytics (check the managed identity's role and that data has been ingested).</p>"
