@@ -38,8 +38,11 @@ blocklist lets you cut off a specific site or repo after the fact.
 | `app/logger.py` | Request logging to a Log Analytics custom table (write). |
 | `app/queries.py` | Dashboard reads via the Logs Query API (read). |
 | `app/admin.py` | `/admin` dashboard + settings UI. |
+| `app/photo.py` | The signed-in person's picture (Microsoft Graph), or their initials. |
 | `startup.sh` | Gunicorn/Uvicorn startup command (versioned in the repo). |
 | `requirements.txt` | Python dependencies. |
+| `requirements-dev.txt` | Test dependencies (not installed in production). |
+| `tests/` | pytest suite. |
 | `infra/` | Custom-table columns + Data Collection Rule template. |
 | `.env.example` | Documents every App Setting. |
 
@@ -60,6 +63,18 @@ curl -H "X-GHU-Key: s3cret" "http://localhost:8000/?ghu=release&repo=your-org/yo
 > The `/admin` pages rely on Easy Auth headers that only exist on Azure. Don't
 > expose the proxy publicly without Easy Auth enabled — the admin gate trusts
 > `X-MS-CLIENT-PRINCIPAL-NAME`, which only the platform can set safely.
+
+## Run the tests
+
+```bash
+cd proxy
+python -m venv .venv && source .venv/bin/activate   # skip if you already have it
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests need no Azure resources. GitHub Actions runs them on every pull
+request to `main` and every push to `main` (`.github/workflows/tests.yml`).
 
 ## Deploy to Azure App Service (Python)
 
@@ -130,6 +145,108 @@ Web App → **Settings → Authentication → Add identity provider → Microsof
 - **Crucially, set "Restrict access" to _Allow unauthenticated access_.** This lets
   WordPress sites reach `/` while the app enforces login on `/admin/*` itself.
 - Optionally set `GHU_ADMINS` (below) to restrict which signed-in users get in.
+
+#### Optional: Show profile pictures
+
+The admin header shows the signed-in person's initials until this is done. To
+show their Microsoft photo, Easy Auth has to hand the proxy a Microsoft Graph
+access token for them. Do this once for **each** app. It follows Microsoft's
+tutorial,
+[access Microsoft Graph as the user](https://learn.microsoft.com/en-us/azure/app-service/scenario-secure-app-access-microsoft-graph-as-user).
+
+Do one app all the way through, to step 7, before starting the other. Before
+you start, sign in to its `/admin` and note the account name shown in the menu
+(top right).
+
+1. **Permission.** In the Microsoft Entra admin centre, open the app's
+   registration → **API permissions** → **Add a permission** → **Microsoft
+   Graph** → **Delegated permissions** → **User.Read**. If your tenant restricts
+   user consent, an administrator must also select **Grant admin consent**.
+2. **Client secret.** The Microsoft provider needs one. An app registration
+   created by the portal when you added the provider normally has one already, held in the
+   app setting `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET`; if so, leave it. If
+   there is none:
+   - On the app registration, go to **Certificates & secrets** → **Client
+     secrets** → **New client secret**, and copy its **Value** (it's only shown
+     once).
+   - On the Web App, add an app setting named
+     `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` with that value, and tick
+     **Deployment slot setting**.
+   - Name that setting in `clientSecretSettingName` (step 4 below).
+
+   Note when the secret expires and renew it before then. **An expired or wrong
+   secret can stop admin sign-in altogether, not just the photo.**
+3. **Download the current auth settings,** outside the repo, and copy them:
+
+   ```bash
+   az login
+   mkdir -p ~/ghu-auth && chmod 700 ~/ghu-auth
+   az rest --method GET --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2/list?api-version=2024-11-01' > ~/ghu-auth/{WEBAPP_NAME}.original.json
+   cp ~/ghu-auth/{WEBAPP_NAME}.original.json ~/ghu-auth/{WEBAPP_NAME}.edited.json
+   ```
+
+   Check that the original holds your settings before going on. Never edit it,
+   and don't download over it after uploading: it's your way back.
+
+   Microsoft's tutorial uses `api-version=2020-06-01`. Use `2024-11-01` here: the
+   older version doesn't know some newer settings, including who is allowed to
+   sign in, so uploading through it could remove them.
+
+   > **Warning:** these files can hold sensitive configuration. Don't commit or
+   > share them.
+
+4. **Edit `{WEBAPP_NAME}.edited.json`.** Change only the settings below and leave
+   everything else as it is: the upload replaces the app's auth settings with the
+   file.
+   - Under `properties` → `identityProviders` → `azureActiveDirectory` →
+     `login`, add this (keep the other keys there; if `loginParameters` already
+     has values, merge these into them):
+
+     ```json
+     "loginParameters": [
+       "response_type=code id_token",
+       "scope=openid offline_access profile email https://graph.microsoft.com/User.Read"
+     ]
+     ```
+
+     `email` is an addition to the tutorial's value. Easy Auth asks for it by
+     default, and dropping it could change the account name the proxy sees, which
+     would lock out people listed in `GHU_ADMINS`.
+
+   - Under `properties` → `login` → `tokenStore`, make sure `enabled` is `true`
+     (the token store), adding it if it's missing. This is a different `login`
+     object from the one above.
+   - Under `properties` → `identityProviders` → `azureActiveDirectory` →
+     `registration`, `clientSecretSettingName` must name the app setting holding
+     the secret. If it's already filled in, keep it; if not, add
+     `"clientSecretSettingName": "MICROSOFT_PROVIDER_AUTHENTICATION_SECRET"`.
+5. **Upload the edited file:**
+
+   ```bash
+   az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2?api-version=2024-11-01' --body "@$HOME/ghu-auth/{WEBAPP_NAME}.edited.json"
+   ```
+
+   Download the files afresh for each app; never upload one app's file to another.
+6. **Wait, then sign out and in again.** The settings can take several minutes to
+   take effect, so signing in sooner proves nothing.
+7. **Check the dashboard.** It has worked only if, after that wait and a fresh
+   sign-in, the dashboard opens with the same account name in the menu as before
+   (ideally with your photo showing; the initials are cached for 5 minutes, so it
+   may not appear straight away). Only then, delete both files:
+
+   ```bash
+   rm ~/ghu-auth/{WEBAPP_NAME}.original.json ~/ghu-auth/{WEBAPP_NAME}.edited.json
+   ```
+
+   **Otherwise,** restore the original settings:
+
+   ```bash
+   az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2?api-version=2024-11-01' --body "@$HOME/ghu-auth/{WEBAPP_NAME}.original.json"
+   ```
+
+Microsoft access tokens are short-lived, so the photo can only be fetched after
+a recent sign-in. Once fetched, the browser caches it for a day. Otherwise the
+initials show.
 
 ### 5. Set Application settings
 
@@ -208,7 +325,8 @@ new GitHubUpdater( __FILE__, 'your-org/your-repo', [
 ## Admin UI
 
 - **`/admin`** — dashboard: recent requests, top repos, top domains (from Log
-  Analytics, last 7 days).
+  Analytics, last 7 days). Recent requests are shown 20 to a page, newest first
+  (`/admin?page=2`). New requests can move rows between pages while you browse.
 - **`/admin/settings`** — blocklist: add/remove rules. Each rule is a `domain`
   + `repo`, either of which may be `*` (all). A request is blocked when **both**
   match. Examples:
@@ -220,6 +338,11 @@ Block rules take effect within ~30s (the proxy caches them). The blocklist
 **fails open**: if the store is unreachable, updates are served rather than
 broken.
 
+The picture at the top right opens a menu with your account name and **Sign
+out**. Sign out ends only this app's session: you stay signed in to Microsoft.
+It clears the session cookie in your browser but does not revoke the session on
+the server, and signing back in may not ask for a password.
+
 ## Endpoints
 
 | Request | Returns |
@@ -229,6 +352,9 @@ broken.
 | `GET /?ghu=download&repo=owner/repo&tag=v1.2.3[&asset=my.zip]` | The asset (or zipball) streamed as a zip. |
 | `GET /healthz` | Liveness check. |
 | `GET /admin`, `/admin/settings` | Admin UI (Easy Auth). |
+| `GET /admin/photo` | The signed-in person's picture, or their initials (Easy Auth). |
+| `POST /admin/signout` | Sign out of this app only (same origin; no login needed). |
+| `GET /admin/signed-out` | Confirmation page (no login needed). |
 
 ## Querying the log (KQL)
 

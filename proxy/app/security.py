@@ -53,7 +53,9 @@ def require_admin(request: Request) -> tuple[str | None, RedirectResponse | None
     """
     name = admin_principal(request)
     if not name:
-        target = quote(str(request.url.path), safe="/")
+        query = request.url.query
+        # Quoting the ? and & keeps the query part of the return address, not of the login URL.
+        target = quote(request.url.path + (f"?{query}" if query else ""), safe="/")
         return None, RedirectResponse(
             url=f"/.auth/login/aad?post_login_redirect_uri={target}",
             status_code=302,

@@ -1,6 +1,6 @@
-# Runs the PHPUnit suite for GitHubUpdater.php on every pull request to main
-# (including release PRs, so the dowo:release skill has a check to wait for)
-# and on every push to main.
+# Runs the PHPUnit suite for GitHubUpdater.php and the proxy's pytest suite on
+# every pull request to main (including release PRs, so the dowo:release skill
+# has a check to wait for) and on every push to main.
 name: Tests
 
 on:
@@ -37,3 +37,24 @@ jobs:
 
       - name: Run tests
         run: composer test
+
+  pytest:
+    name: pytest (Python 3.14)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proxy
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest
