@@ -10,6 +10,7 @@ Admin UI (humans), mounted under /admin and protected by App Service Easy Auth
 
 from __future__ import annotations
 
+import asyncio
 from html import escape
 
 from fastapi import APIRouter, Form, Request
@@ -19,6 +20,8 @@ from . import blocklist, queries
 from .security import require_admin
 
 router = APIRouter()
+
+PAGE_SIZE = 20
 
 
 # ---------------------------------------------------------------------------
@@ -45,6 +48,28 @@ def _same_origin(request: Request) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Paging
+# ---------------------------------------------------------------------------
+
+def _page_number(raw: str | None, total: int) -> tuple[int, int]:
+    """Returns (page, pages). Anything but a plain number means page 1; too high means the last."""
+    pages = max(1, -(-total // PAGE_SIZE))
+    # The length cap keeps int() away from absurdly long input.
+    page = int(raw) if raw and len(raw) <= 9 and raw.isascii() and raw.isdigit() else 1
+    return min(max(page, 1), pages), pages
+
+
+def _recent_kql(page: int) -> str:
+    """One page of requests, newest first. The extra sort columns keep ties in the same order."""
+    first = (page - 1) * PAGE_SIZE + 1
+    return (
+        "GhuRequests_CL | project TimeGenerated, SiteDomain, Repo, Action, Tag, Status "
+        "| order by TimeGenerated desc, SiteDomain asc, Repo asc, Action asc, Tag asc, Status asc "
+        f"| extend Row=row_number() | where Row between ({first} .. {first + PAGE_SIZE - 1})"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 
@@ -58,18 +83,24 @@ async def dashboard(request: Request) -> Response:
         body = "<p class='muted'>Log Analytics is not configured (set <code>LOGS_WORKSPACE_ID</code>).</p>"
         return HTMLResponse(_page("Dashboard", body, principal))
 
-    recent = await queries.run(
-        "GhuRequests_CL | project TimeGenerated, SiteDomain, Repo, Action, Tag, Status "
-        "| order by TimeGenerated desc | take 50"
+    count, by_repo, by_domain = await asyncio.gather(
+        queries.run("GhuRequests_CL | count"),
+        queries.run(
+            "GhuRequests_CL | summarize Requests=count(), Sites=dcount(SiteDomain) by Repo "
+            "| order by Requests desc | take 20"
+        ),
+        queries.run(
+            "GhuRequests_CL | summarize Requests=count() by SiteDomain "
+            "| order by Requests desc | take 20"
+        ),
     )
-    by_repo = await queries.run(
-        "GhuRequests_CL | summarize Requests=count(), Sites=dcount(SiteDomain) by Repo "
-        "| order by Requests desc | take 20"
-    )
-    by_domain = await queries.run(
-        "GhuRequests_CL | summarize Requests=count() by SiteDomain "
-        "| order by Requests desc | take 20"
-    )
+
+    # The total comes first, so that the requested page can be clamped to it.
+    recent = None
+    if count is not None:
+        total = count[0]["Count"] if count else 0
+        page, pages = _page_number(request.query_params.get("page"), total)
+        recent = await queries.run(_recent_kql(page))
 
     if recent is None:
         body = "<p class='muted'>Could not query Log Analytics (check the managed identity's role and that data has been ingested).</p>"
@@ -80,7 +111,10 @@ async def dashboard(request: Request) -> Response:
         + _card("Top repositories (7d)", _table(by_repo, ["Repo", "Requests", "Sites"]))
         + _card("Top domains (7d)", _table(by_domain, ["SiteDomain", "Requests"]))
         + "</div>"
-        + _card("Recent requests (50)", _table(recent, ["TimeGenerated", "SiteDomain", "Repo", "Action", "Tag", "Status"]))
+        + _card(
+            "Recent requests (7d)",
+            _table(recent, ["TimeGenerated", "SiteDomain", "Repo", "Action", "Tag", "Status"]) + _pager(page, pages),
+        )
     )
     return HTMLResponse(_page("Dashboard", body, principal))
 
@@ -186,6 +220,14 @@ def _table(rows: list[dict] | None, columns: list[str]) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def _pager(page: int, pages: int) -> str:
+    if pages <= 1:
+        return ""
+    previous = f"<a href='/admin?page={page - 1}'>Previous</a>" if page > 1 else ""
+    following = f"<a href='/admin?page={page + 1}'>Next</a>" if page < pages else ""
+    return f"<nav class='pager'>{previous}<span class='muted'>Page {page} of {pages}</span>{following}</nav>"
+
+
 def _card(title: str, inner: str) -> str:
     return f"<section class='card'><h2>{escape(title)}</h2>{inner}</section>"
 
@@ -208,6 +250,7 @@ def _page(title: str, body: str, principal: str | None) -> str:
         "h1{font-size:16px;margin:0}h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#667;margin:0 0 10px}"
         "table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #eceef1;white-space:nowrap}"
         "th{background:#f2f4f7;font-size:12px;color:#556}"
+        ".pager{display:flex;gap:12px;margin-top:10px}"
         ".muted{color:#889}.form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#667}"
         "input{padding:6px 8px;border:1px solid #c8cdd4;border-radius:6px;background:transparent;color:inherit;min-width:200px}.form button{padding:7px 12px;border:0;border-radius:6px;background:#2b6cb0;color:#fff;font-weight:600;cursor:pointer}"
         "button{padding:7px 12px;border:0;border-radius:6px;background:#2b6cb0;color:#fff;font-weight:600;cursor:pointer}"
