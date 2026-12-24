@@ -6,11 +6,14 @@ Admin UI (humans), mounted under /admin and protected by App Service Easy Auth
   GET  /admin/settings          blocklist management
   POST /admin/settings/add      add a block rule
   POST /admin/settings/remove   remove a block rule
+  POST /admin/signout           sign out of this app only (no login needed)
+  GET  /admin/signed-out        confirmation page (no login needed)
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 from html import escape
 
 from fastapi import APIRouter, Form, Request
@@ -34,7 +37,13 @@ def _guard(request: Request):
     if redirect is not None:
         return None, redirect
     if name is None:
-        return None, HTMLResponse(_page("Forbidden", "<p>Your account is not permitted.</p>", None), status_code=403)
+        # Signing out of this app alone would sign the same account straight back in.
+        body = (
+            "<p>Your account is not permitted.</p>"
+            "<p><a href='/.auth/logout?post_logout_redirect_uri=/admin'>Use a different account</a></p>"
+            "<p class='muted'>This signs you out of Microsoft.</p>"
+        )
+        return None, _html("Forbidden", body, None, status_code=403)
     return name, None
 
 
@@ -82,7 +91,7 @@ async def dashboard(request: Request) -> Response:
 
     if not queries.is_configured():
         body = "<p class='muted'>Log Analytics is not configured (set <code>LOGS_WORKSPACE_ID</code>).</p>"
-        return HTMLResponse(_page("Dashboard", body, principal))
+        return _html("Dashboard", body, principal)
 
     count, by_repo, by_domain = await asyncio.gather(
         queries.run("GhuRequests_CL | count"),
@@ -106,7 +115,7 @@ async def dashboard(request: Request) -> Response:
 
     if recent is None:
         body = "<p class='muted'>Could not query Log Analytics (check the managed identity's role and that data has been ingested).</p>"
-        return HTMLResponse(_page("Dashboard", body, principal))
+        return _html("Dashboard", body, principal)
 
     body = (
         "<div class='grid'>"
@@ -118,7 +127,7 @@ async def dashboard(request: Request) -> Response:
             _table(recent, ["TimeGenerated", "SiteDomain", "Repo", "Action", "Tag", "Status"]) + _pager(page, pages),
         )
     )
-    return HTMLResponse(_page("Dashboard", body, principal))
+    return _html("Dashboard", body, principal)
 
 
 @router.get("/admin/settings", response_class=HTMLResponse)
@@ -129,7 +138,7 @@ async def settings(request: Request) -> Response:
 
     if not blocklist.is_configured():
         body = "<p class='muted'>Blocklist storage is not configured (set <code>GHU_STORAGE_ACCOUNT</code>).</p>"
-        return HTMLResponse(_page("Settings", body, principal))
+        return _html("Settings", body, principal)
 
     rules = await blocklist.get_rules(force=True)
 
@@ -168,7 +177,7 @@ async def settings(request: Request) -> Response:
             f"<tbody>{rows}</tbody></table>",
         )
     )
-    return HTMLResponse(_page("Settings", body, principal))
+    return _html("Settings", body, principal)
 
 
 @router.post("/admin/settings/add")
@@ -206,6 +215,35 @@ async def settings_remove(
     return RedirectResponse(url="/admin/settings", status_code=303)
 
 
+@router.post("/admin/signout")
+async def signout(request: Request) -> Response:
+    """Ends this app's Easy Auth session, leaving the Microsoft one alone.
+
+    Deliberately unguarded, so that an expired session can still be cleared.
+    """
+    if not _same_origin(request):
+        return HTMLResponse("Bad origin", status_code=400)
+
+    response = RedirectResponse(url="/admin/signed-out", status_code=303)
+    # Easy Auth splits a large session across AppServiceAuthSession, AppServiceAuthSession1 and so on.
+    session = "AppServiceAuthSession"
+    # Other suffixes are ignored: a name that isn't a legal cookie name would make delete_cookie raise.
+    chunks = (c for c in request.cookies if re.fullmatch(session + "[A-Za-z0-9]*", c))
+    for name in {session, *chunks}:
+        response.delete_cookie(name, path="/", secure=True, httponly=True)
+    return response
+
+
+@router.get("/admin/signed-out", response_class=HTMLResponse)
+async def signed_out() -> Response:
+    body = (
+        "<h2>You're signed out</h2>"
+        "<p>You've signed out of GitHubUpdater. You're still signed in to Microsoft.</p>"
+        "<p><a href='/admin'>Sign in again</a></p>"
+    )
+    return _html("Signed out", body, None)
+
+
 # ---------------------------------------------------------------------------
 # Rendering (all dynamic values escaped)
 # ---------------------------------------------------------------------------
@@ -234,8 +272,31 @@ def _card(title: str, inner: str) -> str:
     return f"<section class='card'><h2>{escape(title)}</h2>{inner}</section>"
 
 
+def _menu(principal: str) -> str:
+    """The account dropdown. A native <details>, so it works from the keyboard without JavaScript."""
+    name = escape(principal)
+    return (
+        f"<details class='menu'><summary aria-label='Account menu'>{name}</summary>"
+        f"<div class='panel'><span class='muted'>{name}</span>"
+        "<form method='post' action='/admin/signout'><button type='submit'>Sign out</button></form>"
+        "</div></details>"
+    )
+
+
+def _html(title: str, body: str, principal: str | None, status_code: int = 200) -> HTMLResponse:
+    """An admin page. Never cached, so it can't be shown again after signing out."""
+    return HTMLResponse(
+        _page(title, body, principal), status_code=status_code, headers={"Cache-Control": "no-store"}
+    )
+
+
 def _page(title: str, body: str, principal: str | None) -> str:
-    who = f"<span class='muted'>{escape(principal)}</span>" if principal else ""
+    """The page shell. The navigation and account menu appear only for a permitted user."""
+    account = (
+        "<nav><a href='/admin'>Dashboard</a><a href='/admin/settings'>Settings</a></nav>" + _menu(principal)
+        if principal
+        else ""
+    )
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         f"<meta name='viewport' content='width=device-width, initial-scale=1'><title>{escape(title)} · GitHubUpdater proxy</title>"
@@ -246,6 +307,10 @@ def _page(title: str, body: str, principal: str | None) -> str:
         "header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid #d9dde2;background:#fff}"
         "@media(prefers-color-scheme:dark){header{background:#1d2024;border-color:#2a2e34}}"
         "header nav a{margin-right:14px;text-decoration:none;color:inherit;font-weight:600}"
+        ".menu{margin-left:auto;position:relative}.menu summary{cursor:pointer}"
+        ".menu .panel{position:absolute;right:0;top:calc(100% + 8px);z-index:10;display:flex;flex-direction:column;gap:10px;"
+        "padding:12px;white-space:nowrap;background:#fff;border:1px solid #d9dde2;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15)}"
+        "@media(prefers-color-scheme:dark){.menu .panel{background:#1d2024;border-color:#2a2e34}}"
         "main{max-width:1100px;margin:0 auto;padding:20px}"
         ".grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:760px){.grid{grid-template-columns:1fr}}"
         ".card{background:#fff;border:1px solid #e3e6ea;border-radius:10px;padding:16px;margin-bottom:16px;overflow-x:auto}"
@@ -259,8 +324,7 @@ def _page(title: str, body: str, principal: str | None) -> str:
         "button.danger{background:#c53030}.inline{display:inline}"
         "</style></head><body>"
         "<header><h1>GitHubUpdater</h1>"
-        "<nav><a href='/admin'>Dashboard</a><a href='/admin/settings'>Settings</a></nav>"
-        f"<div style='margin-left:auto'>{who} &nbsp; <a href='/.auth/logout' class='muted'>Sign out</a></div>"
+        f"{account}"
         "</header><main>"
         f"{body}"
         "</main></body></html>"
