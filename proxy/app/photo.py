@@ -56,6 +56,10 @@ async def fetch(token: str) -> tuple[bytes, str] | None:
         logging.warning("ghu photo: %s", type(exc).__name__)
         return None
 
+    # 404 just means they have no photo. Anything else (an expired token, say) is worth knowing.
+    if response.status_code not in (200, 404):
+        logging.warning("ghu photo: Graph returned %s", response.status_code)
+
     content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
     if response.status_code != 200 or content_type not in IMAGE_TYPES or not response.content:
         return None

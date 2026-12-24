@@ -157,21 +157,42 @@ tutorial,
 1. **Permission.** In the Microsoft Entra admin centre, open the app's
    registration → **API permissions** → **Add a permission** → **Microsoft
    Graph** → **Delegated permissions** → **User.Read**.
-2. **Client secret.** The Microsoft provider needs one. If it has none, create
-   one on the app registration and add it to the provider. Note when it expires,
-   and renew it before then.
-3. **Download the current auth settings:**
+2. **Client secret.** The Microsoft provider needs one. An app registration
+   created by the portal when you added the provider normally has one already, held in the
+   app setting `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET`; if so, leave it. If
+   there is none:
+   - On the app registration, go to **Certificates & secrets** → **Client
+     secrets** → **New client secret**, and copy its **Value** (it's only shown
+     once).
+   - On the Web App, add an app setting named
+     `MICROSOFT_PROVIDER_AUTHENTICATION_SECRET` with that value, and tick
+     **Deployment slot setting**.
+   - Name that setting in `clientSecretSettingName` (step 4 below).
+
+   Note when the secret expires and renew it before then. **An expired or wrong
+   secret can stop admin sign-in altogether, not just the photo.**
+3. **Download the current auth settings,** outside the repo, and copy them:
 
    ```bash
    az login
-   az rest --method GET --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsv2/list?api-version=2020-06-01' > authsettings.json
+   mkdir -p ~/ghu-auth && chmod 700 ~/ghu-auth
+   az rest --method GET --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2/list?api-version=2024-11-01' > ~/ghu-auth/{WEBAPP_NAME}.original.json
+   cp ~/ghu-auth/{WEBAPP_NAME}.original.json ~/ghu-auth/{WEBAPP_NAME}.edited.json
    ```
 
-   > **Warning:** `authsettings.json` can hold sensitive configuration. Don't
-   > commit or share it, and delete it when you've finished.
+   Check that the original holds your settings before going on. Never edit it,
+   and don't download over it after uploading: it's your way back.
 
-4. **Edit the file.** Change only the two settings below and leave everything
-   else as it is: the upload replaces the app's auth settings with the file.
+   Microsoft's tutorial uses `api-version=2020-06-01`. Use `2024-11-01` here: the
+   older version doesn't know some newer settings, including who is allowed to
+   sign in, so uploading through it could remove them.
+
+   > **Warning:** these files can hold sensitive configuration. Don't commit or
+   > share them.
+
+4. **Edit `{WEBAPP_NAME}.edited.json`.** Change only the settings below and leave
+   everything else as it is: the upload replaces the app's auth settings with the
+   file.
    - Under `properties` → `identityProviders` → `azureActiveDirectory` →
      `login`, add this (keep the other keys there; if `loginParameters` already
      has values, merge these into them):
@@ -186,20 +207,31 @@ tutorial,
    - Under `properties` → `login` → `tokenStore`, make sure `enabled` is `true`
      (the token store), adding it if it's missing. This is a different `login`
      object from the one above.
-
-   While you're there, check that
-   `identityProviders.azureActiveDirectory.registration.clientSecretSettingName`
-   names the app setting holding the secret from step 2.
-5. **Upload it, then delete the file:**
+   - Under `properties` → `identityProviders` → `azureActiveDirectory` →
+     `registration`, `clientSecretSettingName` must name the app setting holding
+     the secret. If it's already filled in, keep it; if not, add
+     `"clientSecretSettingName": "MICROSOFT_PROVIDER_AUTHENTICATION_SECRET"`.
+5. **Upload the edited file:**
 
    ```bash
-   az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsv2?api-version=2020-06-01' --body @./authsettings.json
-   rm authsettings.json
+   az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2?api-version=2024-11-01' --body "@$HOME/ghu-auth/{WEBAPP_NAME}.edited.json"
    ```
 
-   Download the file afresh for each app; never upload one app's file to another.
+   Download the files afresh for each app; never upload one app's file to another.
 6. **Sign out and in again.** The setting can take several minutes to take
-   effect.
+   effect. The initials are cached for 5 minutes, so the photo may not appear
+   straight away.
+7. **If sign-in works,** delete both files:
+
+   ```bash
+   rm ~/ghu-auth/{WEBAPP_NAME}.original.json ~/ghu-auth/{WEBAPP_NAME}.edited.json
+   ```
+
+   **If it doesn't,** restore the original settings:
+
+   ```bash
+   az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsV2?api-version=2024-11-01' --body "@$HOME/ghu-auth/{WEBAPP_NAME}.original.json"
+   ```
 
 Microsoft access tokens are short-lived, so the photo can only be fetched after
 a recent sign-in. Once fetched, the browser caches it for a day. Otherwise the

@@ -15,7 +15,6 @@ def graph(monkeypatch):
     """Stands in for Microsoft Graph: set `reply`, then inspect `requests`."""
 
     class Graph:
-        requests = []
         reply = staticmethod(
             lambda request: httpx.Response(200, content=b"jpg", headers={"Content-Type": "image/jpeg"})
         )
@@ -115,6 +114,22 @@ def test_photo_refuses_other_accounts(client, graph, token_headers, monkeypatch)
     r = client.get("/admin/photo", headers=token_headers)
     assert r.status_code == 403 and r.headers["x-content-type-options"] == "nosniff"
     assert graph.requests == []
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_graph_refusal_logs_the_status_only(client, graph, admin_headers, caplog, status):
+    graph.reply = lambda request: httpx.Response(status, content=b"body-secret")
+    client.get("/admin/photo", headers={**admin_headers, "X-MS-TOKEN-AAD-ACCESS-TOKEN": "tok-secret"})
+    [record] = [r for r in caplog.records if r.getMessage().startswith("ghu photo")]
+    assert record.levelno == logging.WARNING and record.getMessage() == f"ghu photo: Graph returned {status}"
+    assert "tok-secret" not in caplog.text and "body-secret" not in caplog.text
+
+
+@pytest.mark.parametrize("status", [200, 404])
+def test_a_photo_or_no_photo_logs_nothing(client, graph, token_headers, caplog, status):
+    graph.reply = _image("image/jpeg", status=status)
+    client.get("/admin/photo", headers=token_headers)
+    assert "ghu photo" not in caplog.text
 
 
 def test_token_is_not_logged(client, graph, admin_headers, caplog):
