@@ -38,8 +38,11 @@ blocklist lets you cut off a specific site or repo after the fact.
 | `app/logger.py` | Request logging to a Log Analytics custom table (write). |
 | `app/queries.py` | Dashboard reads via the Logs Query API (read). |
 | `app/admin.py` | `/admin` dashboard + settings UI. |
+| `app/photo.py` | The signed-in person's picture (Microsoft Graph), or their initials. |
 | `startup.sh` | Gunicorn/Uvicorn startup command (versioned in the repo). |
 | `requirements.txt` | Python dependencies. |
+| `requirements-dev.txt` | Test dependencies (not installed in production). |
+| `tests/` | pytest suite. |
 | `infra/` | Custom-table columns + Data Collection Rule template. |
 | `.env.example` | Documents every App Setting. |
 
@@ -60,6 +63,18 @@ curl -H "X-GHU-Key: s3cret" "http://localhost:8000/?ghu=release&repo=your-org/yo
 > The `/admin` pages rely on Easy Auth headers that only exist on Azure. Don't
 > expose the proxy publicly without Easy Auth enabled — the admin gate trusts
 > `X-MS-CLIENT-PRINCIPAL-NAME`, which only the platform can set safely.
+
+## Run the tests
+
+```bash
+cd proxy
+python -m venv .venv && source .venv/bin/activate   # skip if you already have it
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests need no Azure resources. GitHub Actions runs them on every pull
+request to `main` and every push to `main` (`.github/workflows/tests.yml`).
 
 ## Deploy to Azure App Service (Python)
 
@@ -130,6 +145,65 @@ Web App → **Settings → Authentication → Add identity provider → Microsof
 - **Crucially, set "Restrict access" to _Allow unauthenticated access_.** This lets
   WordPress sites reach `/` while the app enforces login on `/admin/*` itself.
 - Optionally set `GHU_ADMINS` (below) to restrict which signed-in users get in.
+
+#### Optional: Show profile pictures
+
+The admin header shows the signed-in person's initials until this is done. To
+show their Microsoft photo, Easy Auth has to hand the proxy a Microsoft Graph
+access token for them. Do this once for **each** app. It follows Microsoft's
+tutorial,
+[access Microsoft Graph as the user](https://learn.microsoft.com/en-us/azure/app-service/scenario-secure-app-access-microsoft-graph-as-user).
+
+1. **Permission.** In the Microsoft Entra admin centre, open the app's
+   registration → **API permissions** → **Add a permission** → **Microsoft
+   Graph** → **Delegated permissions** → **User.Read**.
+2. **Client secret.** The Microsoft provider needs one. If it has none, create
+   one on the app registration and add it to the provider. Note when it expires,
+   and renew it before then.
+3. **Download the current auth settings:**
+
+   ```bash
+   az login
+   az rest --method GET --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsv2/list?api-version=2020-06-01' > authsettings.json
+   ```
+
+   > **Warning:** `authsettings.json` can hold sensitive configuration. Don't
+   > commit or share it, and delete it when you've finished.
+
+4. **Edit the file.** Change only the two settings below and leave everything
+   else as it is: the upload replaces the app's auth settings with the file.
+   - Under `properties` → `identityProviders` → `azureActiveDirectory` →
+     `login`, add this (keep the other keys there; if `loginParameters` already
+     has values, merge these into them):
+
+     ```json
+     "loginParameters": [
+       "response_type=code id_token",
+       "scope=openid offline_access profile https://graph.microsoft.com/User.Read"
+     ]
+     ```
+
+   - Under `properties` → `login` → `tokenStore`, make sure `enabled` is `true`
+     (the token store), adding it if it's missing. This is a different `login`
+     object from the one above.
+
+   While you're there, check that
+   `identityProviders.azureActiveDirectory.registration.clientSecretSettingName`
+   names the app setting holding the secret from step 2.
+5. **Upload it, then delete the file:**
+
+   ```bash
+   az rest --method PUT --url '/subscriptions/{SUBSCRIPTION_ID}/resourceGroups/{RESOURCE_GROUP}/providers/Microsoft.Web/sites/{WEBAPP_NAME}/config/authsettingsv2?api-version=2020-06-01' --body @./authsettings.json
+   rm authsettings.json
+   ```
+
+   Download the file afresh for each app; never upload one app's file to another.
+6. **Sign out and in again.** The setting can take several minutes to take
+   effect.
+
+Microsoft access tokens are short-lived, so the photo can only be fetched after
+a recent sign-in. Once fetched, the browser caches it for a day. Otherwise the
+initials show.
 
 ### 5. Set Application settings
 
@@ -208,7 +282,8 @@ new GitHubUpdater( __FILE__, 'your-org/your-repo', [
 ## Admin UI
 
 - **`/admin`** — dashboard: recent requests, top repos, top domains (from Log
-  Analytics, last 7 days).
+  Analytics, last 7 days). Recent requests are shown 20 to a page, newest first
+  (`/admin?page=2`). New requests can move rows between pages while you browse.
 - **`/admin/settings`** — blocklist: add/remove rules. Each rule is a `domain`
   + `repo`, either of which may be `*` (all). A request is blocked when **both**
   match. Examples:
@@ -220,6 +295,11 @@ Block rules take effect within ~30s (the proxy caches them). The blocklist
 **fails open**: if the store is unreachable, updates are served rather than
 broken.
 
+The picture at the top right opens a menu with your account name and **Sign
+out**. Sign out ends only this app's session: you stay signed in to Microsoft.
+It clears the session cookie in your browser but does not revoke the session on
+the server, and signing back in may not ask for a password.
+
 ## Endpoints
 
 | Request | Returns |
@@ -229,6 +309,9 @@ broken.
 | `GET /?ghu=download&repo=owner/repo&tag=v1.2.3[&asset=my.zip]` | The asset (or zipball) streamed as a zip. |
 | `GET /healthz` | Liveness check. |
 | `GET /admin`, `/admin/settings` | Admin UI (Easy Auth). |
+| `GET /admin/photo` | The signed-in person's picture, or their initials (Easy Auth). |
+| `POST /admin/signout` | Sign out of this app only (same origin; no login needed). |
+| `GET /admin/signed-out` | Confirmation page (no login needed). |
 
 ## Querying the log (KQL)
 

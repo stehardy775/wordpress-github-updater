@@ -6,6 +6,7 @@ Admin UI (humans), mounted under /admin and protected by App Service Easy Auth
   GET  /admin/settings          blocklist management
   POST /admin/settings/add      add a block rule
   POST /admin/settings/remove   remove a block rule
+  GET  /admin/photo             the signed-in person's picture, or their initials
   POST /admin/signout           sign out of this app only (no login needed)
   GET  /admin/signed-out        confirmation page (no login needed)
 """
@@ -19,7 +20,7 @@ from html import escape
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from . import blocklist, queries
+from . import blocklist, photo, queries
 from .security import require_admin
 
 router = APIRouter()
@@ -215,6 +216,27 @@ async def settings_remove(
     return RedirectResponse(url="/admin/settings", status_code=303)
 
 
+@router.get("/admin/photo")
+async def account_photo(request: Request) -> Response:
+    principal, stop = _guard(request)
+    if stop is not None:
+        stop.headers["X-Content-Type-Options"] = "nosniff"
+        return stop
+
+    token = request.headers.get("x-ms-token-aad-access-token")
+    found = await photo.fetch(token) if token else None
+    if found:
+        content, media_type, max_age = *found, 86400
+    else:
+        # Cached briefly, so that a real photo appears soon after it can.
+        content, media_type, max_age = photo.initials_svg(principal), "image/svg+xml", 300
+    return Response(
+        content,
+        media_type=media_type,
+        headers={"Cache-Control": f"private, max-age={max_age}", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.post("/admin/signout")
 async def signout(request: Request) -> Response:
     """Ends this app's Easy Auth session, leaving the Microsoft one alone.
@@ -275,8 +297,10 @@ def _card(title: str, inner: str) -> str:
 def _menu(principal: str) -> str:
     """The account dropdown. A native <details>, so it works from the keyboard without JavaScript."""
     name = escape(principal)
+    picture = f"/admin/photo?v={photo.version(principal)}"
     return (
-        f"<details class='menu'><summary aria-label='Account menu'>{name}</summary>"
+        "<details class='menu'><summary aria-label='Account menu'>"
+        f"<img class='avatar' src='{picture}' alt='' width='32' height='32'></summary>"
         f"<div class='panel'><span class='muted'>{name}</span>"
         "<form method='post' action='/admin/signout'><button type='submit'>Sign out</button></form>"
         "</div></details>"
@@ -307,7 +331,9 @@ def _page(title: str, body: str, principal: str | None) -> str:
         "header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid #d9dde2;background:#fff}"
         "@media(prefers-color-scheme:dark){header{background:#1d2024;border-color:#2a2e34}}"
         "header nav a{margin-right:14px;text-decoration:none;color:inherit;font-weight:600}"
-        ".menu{margin-left:auto;position:relative}.menu summary{cursor:pointer}"
+        ".menu{margin-left:auto;position:relative}"
+        ".menu summary{display:flex;cursor:pointer;list-style:none;border-radius:50%}.menu summary::-webkit-details-marker{display:none}"
+        ".avatar{border-radius:50%;object-fit:cover}"
         ".menu .panel{position:absolute;right:0;top:calc(100% + 8px);z-index:10;display:flex;flex-direction:column;gap:10px;"
         "padding:12px;white-space:nowrap;background:#fff;border:1px solid #d9dde2;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15)}"
         "@media(prefers-color-scheme:dark){.menu .panel{background:#1d2024;border-color:#2a2e34}}"

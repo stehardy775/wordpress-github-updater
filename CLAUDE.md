@@ -24,7 +24,7 @@ This repository provides:
 - For real plugin/theme projects, copy `release.yml` into `.github/workflows/release.yml` in the target project (the `pre-commit` hook does this automatically).
 - A release bumps the version in two places, kept in step: the `@version` line in `GitHubUpdater.php` and the `# Version:` line in `release.yml`. The hook decides updates by `GitHubUpdater.php`'s version; `release.yml`'s line shows which release a project's copy came from.
 - Projects receive `GitHubUpdater.php` and `release.yml` only from published releases (the hook reads the latest release, never `main`), so a fix reaches them only after a release.
-- The workflows that *do* live in `.github/workflows/` are the proxy's (see below) and `tests.yml`, which runs `composer test` on PHP 8.4 for every pull request to main and every push to main. Release PRs get this check too, so the release waits for passing tests.
+- The workflows that *do* live in `.github/workflows/` are the proxy's (see below) and `tests.yml`, which runs `composer test` on PHP 8.4 and the proxy's pytest suite on Python 3.14 for every pull request to main and every push to main. Release PRs get this check too, so the release waits for passing tests.
 
 ## Expected Downstream Repository Shapes
 
@@ -70,6 +70,7 @@ Keep this copyright reference up to date wherever it appears:
 - Deployed to two Azure App Services (`dowo-wordpress-updates`, `lumeniq-wordpress-updates`) by `.github/workflows/main_*.yml`. Only the `proxy/` folder is deployed; Oryx installs `proxy/requirements.txt` on the platform. Deploys run on push to `proxy/**`, weekly (Monday 10:00 UTC, to pick up patched transitive dependencies), and on demand, followed by a `/healthz` check. Keep both deploy workflows in step; `main_lumeniq-wordpress-updates.yml` uses CRLF line endings – preserve them.
 - `proxy-dependency-audit.yml` runs `pip-audit -r requirements.txt` against a fresh install (weekly and on proxy changes) and uploads SARIF via `.github/scripts/pip_audit_to_sarif.py`. Running `pip-audit` with no arguments locally audits the local `.venv` instead, which can be stale – refresh it with `pip install --upgrade --upgrade-strategy eager -r requirements.txt`.
 - `requirements.txt` pins direct dependencies to minor ranges (`==X.Y.*`); transitive dependencies are unpinned.
+- Proxy tests live in `proxy/tests/`. From `proxy/`, run `pip install -r requirements-dev.txt` once, then `python -m pytest`; `tests.yml` runs them too. `requirements-dev.txt` is not installed in production.
 
 ## Testing and Safety
 
